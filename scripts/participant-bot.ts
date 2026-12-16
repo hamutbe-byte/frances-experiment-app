@@ -5,7 +5,6 @@ import path from "node:path";
 import { chromium, expect, type Locator, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
-import { questionnaireText } from "@/content/questionnaire-text";
 import { getCorsiTrial, getExpectedCorsiResponse } from "@/lib/corsi";
 import { getStudyOrThrow } from "@/lib/study";
 import type { SessionBundle } from "@/lib/types";
@@ -150,12 +149,8 @@ async function waitForSessionBundle(sessionId: string, expectation: BundleExpect
   throw new Error(`Timed out waiting for session ${sessionId} to satisfy ${JSON.stringify(expectation)}.`);
 }
 
-async function fillLabeledInput(page: Page, label: string, value: string) {
-  await page.getByLabel(label, { exact: true }).fill(value);
-}
-
-async function checkLabeledOption(page: Page, label: string) {
-  await page.getByLabel(label, { exact: true }).check();
+function languageProfiles(page: Page) {
+  return page.locator("section.form-section:has(.questionnaire-language-header)");
 }
 
 async function fillMatrixSection(section: Locator, rows: Array<{ value: string; select: string }>) {
@@ -169,10 +164,11 @@ async function fillMatrixSection(section: Locator, rows: Array<{ value: string; 
 }
 
 async function fillQuestionnaire(page: Page) {
-  await fillLabeledInput(page, questionnaireText.participant.lastName, "כהן");
-  await fillLabeledInput(page, questionnaireText.participant.firstName, "נועה");
-  await fillLabeledInput(page, questionnaireText.participant.age, "29");
-  await checkLabeledOption(page, questionnaireText.participant.genderOptions[1].label);
+  const personal = page.locator("section.form-section").first();
+  await personal.locator('input[type="text"]').first().fill("כהן");
+  await personal.locator('input[type="text"]').nth(1).fill("נועה");
+  await personal.locator('input[type="number"]').fill("29");
+  await personal.locator('input[name="gender"]').nth(1).check();
 
   const sections = page.locator("section.form-section");
 
@@ -211,16 +207,29 @@ async function fillQuestionnaire(page: Page) {
     { value: "אנגלית", select: "50" }
   ]);
 
-  await fillLabeledInput(page, questionnaireText.prompts.yearsOfEducation, "16");
-  await page.locator('input[name="english-course-level"][value="advanced_b"]').check();
-  await page.locator('input[name="academic-english-placement"][value="pre_basic_a"]').check();
-  await page.locator('label:has([data-content-key="questionnaireText.prompts.countryOfBirth"]) select').selectOption("US");
-  await page.locator('label:has([data-content-key="questionnaireText.prompts.ageAtImmigration"]) input').fill("12");
-  await page.locator("select").filter({ has: page.locator("option[value='not_applicable']") }).selectOption("not_applicable");
+  const education = sections.filter({ has: page.locator('input[name="english-course-level"]') });
+  await education.locator('input[type="number"]').fill("16");
+  await education.locator('input[name="english-course-level"][value="advanced_b"]').check();
+  await education.locator('input[name="academic-english-placement"][value="pre_basic_a"]').check();
+  await sections.nth(8).locator("select").selectOption("US");
+  await sections.nth(9).locator('input[type="number"]').fill("12");
+  await sections.nth(10).locator("select").selectOption("GB");
+  await sections.nth(10).locator('input[type="number"]').fill("2");
+  await sections.locator('input[type="checkbox"]').last().check();
 
-  await checkLabeledOption(page, questionnaireText.disabilityOptions.at(-1)!.label);
-  await page.getByLabel(questionnaireText.languageSection.motherTonguePrompt, { exact: true }).selectOption("ערבית");
-  await fillLabeledInput(page, questionnaireText.languageSection.motherTongueExposureAge, "12");
+  const profiles = languageProfiles(page);
+  await profiles.first().locator("select").first().selectOption("ערבית");
+  for (const [index, values] of [[12, 12, 10, 12], [6, 7, 2, 4, 5]].entries()) {
+    const profile = profiles.nth(index);
+    const numbers = profile.locator('input[type="number"]');
+    await expect(numbers).toHaveCount(values.length);
+    for (const [i, value] of values.entries()) {
+      await numbers.nth(i).fill(String(value));
+    }
+    const ratings = profile.locator("select").filter({ has: page.locator('option[value="8"]') });
+    await expect(ratings).toHaveCount(15);
+    for (const rating of await ratings.all()) await rating.selectOption("8");
+  }
 
   await page.locator(".actions button").last().click();
 }
@@ -269,6 +278,7 @@ async function completeDistractor(page: Page, sessionId: string) {
     if (trialIndex < 20) {
       await expect(startButton).toBeEnabled({ timeout: timeoutMs });
     } else {
+      await waitForSessionBundle(sessionId, { distractor: 20 });
       await page.evaluate((sessionIdValue) => {
         window.localStorage.setItem(`frances-distractor-ends-at:${sessionIdValue}`, String(Date.now() - 1000));
       }, sessionId);
@@ -351,21 +361,39 @@ async function verifyDatabase(sessionId: string) {
   assert.ok(sessionRow.questionnaire, "Expected questionnaire to be stored in public.sessions.questionnaire.");
   assert.equal(sessionRow.device?.automatedTest, true, "Expected the session to be marked as a bot run.");
 
-  const [comprehension, distractor, recall, recognition, matching, telemetry] = await Promise.all([
-    supabase.from("comprehension_responses").select("trial_index").eq("session_id", sessionId),
-    supabase.from("distractor_responses").select("trial_index").eq("session_id", sessionId),
-    supabase.from("recall_responses").select("prompt_index").eq("session_id", sessionId),
-    supabase.from("recognition_responses").select("prompt_index").eq("session_id", sessionId),
-    supabase.from("matching_responses").select("trial_index").eq("session_id", sessionId),
-    supabase.from("telemetry_events").select("id").eq("session_id", sessionId)
-  ]);
-
-  assert.equal(comprehension.data?.length ?? 0, 30);
-  assert.equal(distractor.data?.length ?? 0, 20);
-  assert.equal(recall.data?.length ?? 0, 8);
-  assert.equal(recognition.data?.length ?? 0, 8);
-  assert.equal(matching.data?.length ?? 0, 32);
-  assert.ok((telemetry.data?.length ?? 0) >= 0);
+  assert.equal(sessionRow.status, "complete");
+  const study = getStudyOrThrow(studySlug);
+  const version = study.versions.find((item) => item.id === sessionRow.version_id);
+  assert.ok(version);
+  const phases = [
+    ["comprehension", version.learningTrials.length],
+    ["distractor", 20],
+    ["recall", study.recallPrompts.length],
+    ["recognition", study.recallPrompts.length],
+    ["matching", study.matchingTrials.length]
+  ] as const;
+  for (const [phase, count] of phases) {
+    const { data, error }: { data: Record<string, unknown>[] | null; error: unknown } =
+      await supabase.from(phase + "_responses").select("*").eq("session_id", sessionId);
+    if (error) throw error;
+    assert.ok(data, phase + " read failed");
+    assert.equal(data.length, count, phase + " response count");
+    data.forEach((row: Record<string, unknown>) => {
+      assert.ok(Number.isFinite(row.response_time_ms ?? row.total_response_time_ms), phase + " response time");
+      assert.ok(row.answered_at ?? row.submitted_at, phase + " timestamp");
+      if (phase === "recall") {
+        const prompt = study.recallPrompts.find((p) => p.promptIndex === row.prompt_index);
+        assert.ok(prompt);
+        assert.equal(row.text, prompt.pseudoword);
+      } else {
+        assert.equal(row.correct, true, phase + " answer " + (row.trial_index ?? row.prompt_index));
+      }
+    });
+    log(phase + ": verified " + count + " responses in Supabase.");
+  }
+  const telemetry = await supabase.from("telemetry_events").select("id", { count: "exact", head: true }).eq("session_id", sessionId);
+  if (telemetry.error) throw telemetry.error;
+  log("Telemetry events: " + telemetry.count);
 }
 
 async function verifyExtraction(sessionId: string) {
@@ -377,6 +405,12 @@ async function verifyExtraction(sessionId: string) {
 }
 
 async function main() {
+  const verifyId = process.env.PARTICIPANT_VERIFY_SESSION_ID;
+  if (verifyId) {
+    assert.ok(supabase, "Supabase settings are required for verification.");
+    await verifyDatabase(verifyId);
+    return;
+  }
   const browser = await chromium.launch({ headless });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -417,7 +451,7 @@ async function main() {
     if (await consentButton.isVisible()) {
       await consentButton.click();
     }
-    await expect(page.getByLabel(questionnaireText.languageSection.motherTonguePrompt, { exact: true })).toBeVisible();
+    await expect(languageProfiles(page).first()).toBeVisible({ timeout: timeoutMs });
 
     await fillQuestionnaire(page);
     if (debug) {

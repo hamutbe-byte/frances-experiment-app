@@ -223,7 +223,7 @@ function hasSupabaseConfig() {
   return Boolean(process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
 }
 
-function getSupabaseClient() {
+export function getSupabaseClient() {
   if (!hasSupabaseConfig()) {
     throw new Error("Supabase storage is not configured.");
   }

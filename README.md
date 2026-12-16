@@ -4,6 +4,62 @@ Responsive Next.js implementation of the Frances et al. (2020) contextual divers
 
 Current scope: training phase, distractor placeholder, recall, recognition, and picture-word matching.
 
+## Private Google Sheets mirror
+
+Supabase remains authoritative. A Vercel production cron refreshes seven reserved
+tabs daily during the 03:00 UTC hour (Hobby scheduling). No Google requests run
+in participant sessions. The first sync includes existing and unfinished sessions
+for NEXT_PUBLIC_DEFAULT_STUDY_SLUG (default frances-2020), including tests.
+
+1. Create a **blank, restricted** [spreadsheet](https://sheets.new) in an approved
+   research account. Copy the ID between /d/ and /edit in its URL.
+2. Create or choose a [Google Cloud project](https://console.cloud.google.com/).
+   [Enable Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com).
+3. Under [IAM & Admin > Service Accounts](https://console.cloud.google.com/iam-admin/serviceaccounts),
+   create a dedicated account without project roles. Share just this spreadsheet
+   with its email as Editor. Keep General access Restricted.
+4. Open that account > Keys > Add key > Create new key > JSON. Keep the downloaded
+   file outside the repo and synced folders. If policy blocks keys or external sharing,
+   ask the institution's administrator rather than disabling the policy.
+5. In Vercel > frances-experiment-app > Settings > Environment Variables, set
+   these **Production** variables, never NEXT_PUBLIC_:
+   - GOOGLE_SHEETS_ID: ID from step 1, not the link or gid.
+   - GOOGLE_SERVICE_ACCOUNT_JSON (sensitive): entire JSON file including braces.
+     Paste as a single JSON object, without extra quotes. To copy compact JSON in PowerShell:
+     `Get-Content -Raw -LiteralPath 'C:\secure\key.json' | ConvertFrom-Json | ConvertTo-Json -Compress | Set-Clipboard`
+   - CRON_SECRET (sensitive): use an existing strong cron secret if configured (32+ characters),
+     otherwise generate one with `node -p "require('crypto').randomBytes(32).toString('hex')" | Set-Clipboard`.
+     Keep it in a password manager. Clear clipboard after use. Do not send credentials in chat.
+   - Keep the existing SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+6. Deploy the code including vercel.json to production **after** configuring variables.
+   For an immediate run, use the following PowerShell command with the secret entered
+   at the prompt, not in command history:
+
+   ```powershell
+   $key = Read-Host 'CRON_SECRET' -AsSecureString
+   try {
+     Invoke-RestMethod -Uri 'https://frances-experiment-app.vercel.app/api/cron/sheets' -Headers @{
+       Authorization = 'Bearer ' + [System.Net.NetworkCredential]::new('', $key).Password
+     } -TimeoutSec 90
+   } finally { $key.Dispose() }
+   ```
+
+7. Verify the returned counts and check the same session_id in Frances_Participants,
+   Frances_Learning, Frances_Memory, Frances_Recall, Frances_Recognition, Frances_Matching
+   and Frances_Telemetry. Telemetry may have zero rows. Flags are repeated per row;
+   blank means unknown. Arrays and nested profiles use JSON. Names, birth dates,
+   completion codes and device fingerprints are not selected for the participant tab.
+   Free text, telemetry and health answers can still identify people. Confirm approval
+   for this additional storage before enabling. Keep the file private.
+
+Reserved tab values are replaced on every run, including removal of stale rows.
+Use separate tabs for analysis. Do not edit the first five headers. A 401 means the
+cron secret is missing, too short or wrong. For 500 check sharing, API enablement,
+credentials, conflicting tabs and Supabase. Refresh is per tab, not transactional
+across tabs; rerun after failure. Monitor Vercel logs for timeouts as data grows.
+Disabling sync does not delete the Google copy or its version history.
+Run `npm run test:sheets` for offline tests with fake data.
+
 ## Stack
 
 - Next.js App Router
