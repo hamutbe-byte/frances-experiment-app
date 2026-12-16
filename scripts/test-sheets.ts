@@ -17,6 +17,7 @@ async function test() {
 
   let populated = true;
   let conflict = false;
+  let mismatch = false;
   const grids = new Map();
   const cells = new Map();
   global.fetch = async url => {
@@ -29,6 +30,14 @@ async function test() {
   const header = ["session_id", "edit_mode_deployment", "automated_test", "study_slug", "version_id"];
   Object.assign(JWT.prototype, {
     async request({ url, data }: { url: string; data: { requests: Record<string, any>[] } }) {
+      if (url.includes("UNFORMATTED_VALUE")) {
+        const valueRanges = Array.from(cells.values(), rows => ({
+          values: rows.map((row: { values: { userEnteredValue?: object }[] }) =>
+            row.values.map(cell => Object.values(cell.userEnteredValue ?? {})[0] ?? ""))
+        }));
+        if (mismatch) valueRanges[0].values[1][13] = 99;
+        return { data: { valueRanges } };
+      }
       if (url.includes("values:batchGet")) {
         return { data: { valueRanges: Array.from(grids, () => ({ values: [conflict ? ["other"] : header] })) } };
       }
@@ -57,6 +66,9 @@ async function test() {
   await syncSheets();
   assert.equal(grids.size, 7);
   assert.equal(cells.get("Frances_Recall").length, 2);
+  mismatch = true;
+  await assert.rejects(syncSheets(), /readback mismatch/);
+  mismatch = false;
   populated = false;
   conflict = true;
   await assert.rejects(syncSheets(), /headers/);

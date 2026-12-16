@@ -145,5 +145,22 @@ export async function syncSheets() {
     }
     await batch([...requests, ...refreshRequests(tab, grid)]);
   }
+  const ranges = tabs.map(tab => "ranges=" + tab.title).join("&");
+  const readback = await auth.request<{ valueRanges: { values?: unknown[][] }[] }>({
+    url: url + "/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&" + ranges
+  });
+  for (const [i, tab] of tabs.entries()) {
+    const actual = readback.data.valueRanges[i]?.values;
+    // Sheets omits trailing empty cells. Compare false and zero without coercion.
+    if (actual?.length !== tab.rows.length || tab.rows.some((row, r) =>
+      row.some((value, c) => {
+        const expected = value != null && typeof value === "object" ? JSON.stringify(value) : value;
+        return (actual[r]?.[c] ?? "") !== (expected ?? "");
+      })
+    )) throw new Error("Sheets readback mismatch: " + tab.title);
+  }
+  console.info("Sheets readback verified", {
+    questionnaires: tabs[0].rows.slice(1).filter(row => row[common.length + metadata.length]).length
+  });
   return Object.fromEntries(tabs.map(tab => [tab.title, tab.rows.length - 1]));
 }
