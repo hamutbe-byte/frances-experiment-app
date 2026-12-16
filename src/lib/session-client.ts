@@ -234,6 +234,7 @@ export async function sendTelemetryRequest(
   return readJson<{ ok: true }>(
     await fetch(`/api/session/${sessionId}/telemetry`, {
       method: "POST",
+      keepalive: true,
       headers: {
         "Content-Type": "application/json"
       },

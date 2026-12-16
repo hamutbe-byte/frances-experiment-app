@@ -52,6 +52,7 @@ const studySlug = process.env.PARTICIPANT_STUDY_SLUG ?? "frances-2020";
 const headless = process.env.PARTICIPANT_HEADLESS !== "false";
 const timeoutMs = Number(process.env.PARTICIPANT_TIMEOUT_MS ?? 20_000);
 const debug = process.env.PARTICIPANT_DEBUG === "true";
+const checkTelemetry = process.env.PARTICIPANT_CHECK_TELEMETRY === "true";
 
 const supabaseUrl = process.env.SUPABASE_URL ?? "";
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
@@ -240,6 +241,29 @@ async function completeLearning(page: Page, sessionId: string) {
   const version = study.versions.find((entry) => entry.id === bundle.session.versionId);
   assert.ok(version, `Unknown study version ${bundle.session.versionId}.`);
 
+  if (checkTelemetry) {
+    await expect(page.locator(".answer-grid .answer-button").first()).toBeVisible({ timeout: timeoutMs });
+    const resize = page.waitForResponse(response =>
+      response.url().endsWith("/" + sessionId + "/telemetry") &&
+      response.request().postDataJSON()?.eventType === "resize", { timeout: timeoutMs });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    assert.ok((await resize).ok(), "Resize telemetry request failed");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("blur"));
+      // Headless Chromium does not reliably background a second tab.
+      try {
+        for (const value of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+      window.dispatchEvent(new Event("focus"));
+    });
+    log("Resize saved; simulated focus loss and regain.");
+  }
+
   for (const trial of version.learningTrials) {
     const answerButtons = page.locator(".answer-grid .answer-button");
     await answerButtons.nth(trial.correctAnswer === "yes" ? 0 : 1).click();
@@ -304,6 +328,11 @@ async function completeRecall(page: Page, sessionId: string) {
     assert.ok(prompt, `Missing recall prompt ${promptIndex}.`);
 
     await expect(page.locator("#recall-answer")).toBeVisible({ timeout: timeoutMs });
+    if (checkTelemetry && position === 1) {
+      // Exercise the handlers without reading or replacing the system clipboard.
+      await page.locator("#recall-answer").dispatchEvent("copy");
+      await page.locator("#recall-answer").dispatchEvent("paste");
+    }
     await page.locator("#recall-answer").fill(prompt.pseudoword);
     await page.locator(".question-block .actions button").click();
 
@@ -391,9 +420,19 @@ async function verifyDatabase(sessionId: string) {
     });
     log(phase + ": verified " + count + " responses in Supabase.");
   }
-  const telemetry = await supabase.from("telemetry_events").select("id", { count: "exact", head: true }).eq("session_id", sessionId);
+  const telemetry = await supabase.from("telemetry_events").select("stage,event_type,created_at").eq("session_id", sessionId);
   if (telemetry.error) throw telemetry.error;
-  log("Telemetry events: " + telemetry.count);
+  log("Telemetry events: " + telemetry.data.length);
+  if (checkTelemetry) {
+    const events = new Set(telemetry.data.filter(row => row.created_at).map(row => row.stage + ":" + row.event_type));
+    for (const event of [
+      "learning:resize", "learning:focus_lost", "learning:focus_gained",
+      "learning:visibility_hidden", "learning:visibility_visible", "recall:copy", "recall:paste"
+    ]) {
+      assert.ok(events.has(event), "Missing telemetry: " + event);
+    }
+    log("Verified: " + [...events].join(", "));
+  }
 }
 
 async function verifyExtraction(sessionId: string) {

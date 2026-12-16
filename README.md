@@ -4,6 +4,15 @@ Responsive Next.js implementation of the Frances et al. (2020) contextual divers
 
 Current scope: training phase, distractor placeholder, recall, recognition, and picture-word matching.
 
+## Telemetry verification
+
+Set NEXT_PUBLIC_ENABLE_TELEMETRY=true before building the app. In PowerShell use
+`$env:PARTICIPANT_CHECK_TELEMETRY="true"` before running `npm run participant:bot`
+with Supabase configured. This opt-in check resizes Chromium and simulates focus,
+visibility and copy/paste events. It verifies the seven event types in Supabase.
+The first recall trial will have a synthetic paste; exclude automatedTest sessions
+from participant analyses. The flag does not enable telemetry on the server.
+
 ## Private Google Sheets mirror
 
 Supabase remains authoritative. A Vercel production cron refreshes seven reserved
