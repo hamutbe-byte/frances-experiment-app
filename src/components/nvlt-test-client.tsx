@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { appendQueryParams } from "@/lib/study-paths";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useResolvedContent } from "@/components/content-provider";
@@ -41,6 +42,10 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
   const instructionText = snapshot.instructionText as typeof import("@/content/instruction-text").instructionText;
   const [questionIndex, setQuestionIndex] = useState(-1);
   const [answers, setAnswers] = useState<AnswerMap>({});
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const enteredAt = useRef(0);
+  const durations = useRef<number[]>([]);
 
   const questions = useMemo<FlatQuestion[]>(() => {
     return levels.flatMap((level) =>
@@ -64,6 +69,48 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
 
   const nextPath = searchParams.get("next");
   const isLastQuestion = !showingExample && questionIndex >= questions.length - 1;
+
+  function recordTime() {
+    const now = performance.now();
+    if (enteredAt.current && questionIndex >= 0) {
+      durations.current[questionIndex] = (durations.current[questionIndex] ?? 0) + Math.round(now - enteredAt.current);
+    }
+    enteredAt.current = now;
+  }
+
+  async function advance() {
+    recordTime();
+    if (!isLastQuestion) {
+      setQuestionIndex(questionIndex + 1);
+      return;
+    }
+    if (!nextPath) return;
+    const session = searchParams.get("session");
+    if (!session) {
+      router.push(nextPath);
+      return;
+    }
+    setSaving(true);
+    setFailed(false);
+    try {
+      const response = await fetch("/api/session/" + encodeURIComponent(session) + "/nvlt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(questions.map(({ levelId, question }, i) => ({
+          level: levelId, order: question.order, durationMs: durations.current[i],
+          selections: question.prompts.map((_, j) => {
+            const value = answers[makeAnswerKey(levelId, question.order, j)];
+            return value === undefined ? null : value + 1;
+          })
+        })))
+      });
+      if (!response.ok) throw new Error("Save failed");
+      router.push(appendQueryParams(nextPath, { session }));
+    } catch {
+      setFailed(true);
+      setSaving(false);
+    }
+  }
 
   function updateAssignment(promptIndex: number, nextWordIndex: number | null) {
     if (!activeEntry) {
@@ -136,7 +183,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
             </div>
 
             <div className="actions nvlt-page-controls nvlt-example-actions">
-              <button type="button" className="button button-secondary" onClick={() => setQuestionIndex(0)}>
+              <button type="button" className="button button-secondary" onClick={() => { recordTime(); setQuestionIndex(0); }}>
                 <EditableContentText contentKey="appText.nvlt.nextButton" tag="span">
                   {appText.nvlt.nextButton}
                 </EditableContentText>
@@ -184,6 +231,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
                           pattern="[0-9]*"
                           maxLength={String(activeEntry.question.words.length).length}
                           className="nvlt-number-input"
+                          disabled={saving}
                           value={inputValue}
                           onChange={(event) => {
                             const value = event.target.value.replace(/\D/g, "");
@@ -208,12 +256,13 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
             </div>
           </div>
 
+          {failed && <p role="alert">השמירה נכשלה. נסו שוב.</p>}
           <div className="actions nvlt-page-controls nvlt-bottom-controls">
             <button
               type="button"
               className="button button-secondary"
-              onClick={() => setQuestionIndex((current) => Math.max(-1, current - 1))}
-              disabled={questionIndex < 0}
+              onClick={() => { recordTime(); setQuestionIndex((current) => Math.max(-1, current - 1)); }}
+              disabled={saving || questionIndex < 0}
             >
               <EditableContentText contentKey="appText.nvlt.previousButton" tag="span">
                 {appText.nvlt.previousButton}
@@ -222,17 +271,8 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
             <button
               type="button"
               className="button button-secondary"
-              onClick={() => {
-                if (isLastQuestion) {
-                  if (nextPath) {
-                    router.push(nextPath);
-                  }
-                  return;
-                }
-
-                setQuestionIndex((current) => Math.min(questions.length - 1, current + 1));
-              }}
-              disabled={isLastQuestion && !nextPath}
+              onClick={advance}
+              disabled={saving || (isLastQuestion && !nextPath)}
             >
               <EditableContentText
                 contentKey={

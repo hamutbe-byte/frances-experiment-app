@@ -15,6 +15,7 @@ import {
 } from "@/lib/session-client";
 import { getRecallPromptOrThrow, getStudyOrThrow } from "@/lib/study";
 import { useStageTelemetry } from "@/lib/telemetry";
+import { queueAnswer } from "@/lib/answer-writes";
 import type { RecallPrompt, SessionBundle } from "@/lib/types";
 import { useStudySessionBundle } from "@/components/use-study-session-bundle";
 
@@ -141,7 +142,7 @@ export function RecallRecognitionClient({ studySlug, promptIndex, progressLabel 
       };
     });
 
-    void submitRecallRequest(sessionId, {
+    queueAnswer(sessionId, () => submitRecallRequest(sessionId, {
       promptIndex: actualPromptIndex,
       text,
       firstKeystrokeLatencyMs: firstKeyAt === null ? null : Math.max(1, Math.round(firstKeyAt - startedAt)),
@@ -149,9 +150,7 @@ export function RecallRecognitionClient({ studySlug, promptIndex, progressLabel 
       editCount,
       pasted: pasteCount > 0,
       pasteCount
-    }).catch((caughtError) => {
-      console.error(caughtError);
-    });
+    }));
 
     setStep("recognition");
     setRecognitionStartedAt(performance.now());
@@ -199,9 +198,7 @@ export function RecallRecognitionClient({ studySlug, promptIndex, progressLabel 
       };
     });
 
-    void submitRecognitionRequest(sessionId, actualPromptIndex, optionIndex, responseTimeMs).catch((caughtError) => {
-      console.error(caughtError);
-    });
+    queueAnswer(sessionId, () => submitRecognitionRequest(sessionId, actualPromptIndex, optionIndex, responseTimeMs));
 
     router.push(nextPath);
   }

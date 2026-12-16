@@ -1,4 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { syncCompletedSession } from "@/lib/sheets";
+
+export const maxDuration = 60;
 
 import { saveMatchingResponse } from "@/lib/store";
 import type { MatchingAnswer } from "@/lib/types";
@@ -19,6 +22,9 @@ export async function POST(request: Request, { params }: Params) {
     };
 
     const result = await saveMatchingResponse(id, body);
+    if (result.justCompleted && process.env.GOOGLE_SHEETS_ID) {
+      after(() => syncCompletedSession(id));
+    }
     return NextResponse.json({
       nextTrialIndex: result.nextTrialIndex,
       completed: result.completed

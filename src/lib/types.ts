@@ -139,6 +139,8 @@ export interface ParticipantLanguageProfileInput {
 }
 
 export interface ParticipantQuestionnaireInput {
+  consentAcceptedAt?: string;
+  questionnaireDurationMs?: number;
   lastName: string;
   firstName: string;
   todayDate: string;
@@ -175,6 +177,11 @@ export interface ParticipantQuestionnaireInput {
 
 export interface ParticipantQuestionnaire extends ParticipantQuestionnaireInput {
   submittedAt: string;
+  nvlt?: {
+    version: string;
+    submittedAt: string;
+    questions: { level: string; order: number; durationMs: number; selections: (number | null)[] }[];
+  };
 }
 
 export interface ParticipantSession {

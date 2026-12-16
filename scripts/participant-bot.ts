@@ -53,6 +53,12 @@ const headless = process.env.PARTICIPANT_HEADLESS !== "false";
 const timeoutMs = Number(process.env.PARTICIPANT_TIMEOUT_MS ?? 20_000);
 const debug = process.env.PARTICIPANT_DEBUG === "true";
 const checkTelemetry = process.env.PARTICIPANT_CHECK_TELEMETRY === "true";
+const checkNvlt = process.env.PARTICIPANT_CHECK_NVLT === "true";
+// One-based word positions for the default 1000 and 2000 sections.
+const nvltSelections = [
+  "543", "123", "512", "246", "426", "543", "531", "314", "623", "241",
+  "316", "631", "132", "243", "321", "624", "241", "513", "562", "452"
+];
 
 const supabaseUrl = process.env.SUPABASE_URL ?? "";
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
@@ -388,6 +394,17 @@ async function verifyDatabase(sessionId: string) {
   }
 
   assert.ok(sessionRow.questionnaire, "Expected questionnaire to be stored in public.sessions.questionnaire.");
+  if (checkNvlt) {
+    assert.ok(sessionRow.questionnaire.consentAcceptedAt);
+    assert.ok(sessionRow.questionnaire.questionnaireDurationMs > 0);
+    const questions = sessionRow.questionnaire.nvlt.questions;
+    assert.equal(questions.length, nvltSelections.length);
+    nvltSelections.forEach((selections, i) => {
+      assert.equal(questions[i].selections.join(""), selections);
+      assert.ok(questions[i].durationMs > 0);
+    });
+    log("Verified consent, questionnaire timing and all 60 NVLT selections.");
+  }
   assert.equal(sessionRow.device?.automatedTest, true, "Expected the session to be marked as a bot run.");
 
   assert.equal(sessionRow.status, "complete");
@@ -482,7 +499,7 @@ async function main() {
   }
 
   try {
-    const startUrl = appUrl(`/study/${studySlug}/start`);
+    const startUrl = appUrl(checkNvlt ? "/" : `/study/${studySlug}/start`);
     log(`Opening participant flow at ${startUrl}`);
     await page.goto(startUrl, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle");
@@ -493,6 +510,15 @@ async function main() {
     await expect(languageProfiles(page).first()).toBeVisible({ timeout: timeoutMs });
 
     await fillQuestionnaire(page);
+    if (checkNvlt) {
+      await page.locator(".nvlt-example-actions button").click();
+      for (const selections of nvltSelections) {
+        const inputs = page.locator("input.nvlt-number-input");
+        for (const [i, value] of [...selections].entries()) await inputs.nth(i).fill(value);
+        await page.locator(".nvlt-bottom-controls button").last().click();
+      }
+      log("Submitted default NVLT sections.");
+    }
     if (debug) {
       await page.waitForTimeout(1500);
       log(`Post-submit URL: ${page.url()}`);

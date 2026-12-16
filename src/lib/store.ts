@@ -350,6 +350,9 @@ function normaliseQuestionnaire(input?: ParticipantQuestionnaireInput | null): P
     lastName: normaliseText(input.lastName),
     firstName: normaliseText(input.firstName),
     todayDate: normaliseText(input.todayDate),
+    consentAcceptedAt: input.consentAcceptedAt && Number.isFinite(Date.parse(input.consentAcceptedAt))
+      ? new Date(input.consentAcceptedAt).toISOString() : undefined,
+    questionnaireDurationMs: normaliseNumber(input.questionnaireDurationMs) ?? undefined,
     age: normaliseNumber(input.age),
     dateOfBirth: normaliseText(input.dateOfBirth),
     gender: normaliseText(input.gender),
@@ -1049,7 +1052,7 @@ async function updateSessionStatusSupabase(sessionId: string, status: SessionSta
     patch.completed_at = timestamp;
   }
 
-  const { error } = await client.from("sessions").update(patch).eq("id", sessionId);
+  const { error } = await client.from("sessions").update(patch).eq("id", sessionId).is("completed_at", null);
   if (error) {
     throw error;
   }
@@ -1132,7 +1135,7 @@ async function saveComprehensionResponseSupabase(sessionId: string, input: Compr
       status: input.trialIndex >= trialCount ? "distractor" : "learning",
       updated_at: nowIso()
     })
-    .eq("id", sessionId);
+    .eq("id", sessionId).is("completed_at", null);
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
@@ -1190,7 +1193,7 @@ async function saveRecallResponseSupabase(sessionId: string, input: RecallInput)
       status: "recall",
       updated_at: nowIso()
     })
-    .eq("id", sessionId);
+    .eq("id", sessionId).is("completed_at", null);
   if (sessionResult.error) {
     throw sessionResult.error;
   }
@@ -1240,7 +1243,8 @@ async function saveDistractorResponseSupabase(sessionId: string, input: Distract
     throw error;
   }
 
-  const sessionResult = await client.from("sessions").update({ status: "distractor", updated_at: nowIso() }).eq("id", sessionId);
+  const sessionResult = await client.from("sessions").update({ status: "distractor", updated_at: nowIso() })
+    .eq("id", sessionId).is("completed_at", null);
   if (sessionResult.error) {
     throw sessionResult.error;
   }
@@ -1310,7 +1314,7 @@ async function saveRecognitionResponseSupabase(sessionId: string, input: Recogni
       status: completed ? "matching" : "recall",
       updated_at: nowIso()
     })
-    .eq("id", sessionId);
+    .eq("id", sessionId).is("completed_at", null);
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
@@ -1336,7 +1340,7 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
   const trialCount = getMatchingTrialCount(bundle.session.studySlug);
   const existing = bundle.matching.find((entry) => entry.trialIndex === input.trialIndex);
 
-  if (existing) {
+  if (existing && (bundle.session.completedAt || bundle.matching.length < trialCount)) {
     const answeredTrialIndexes = new Set(bundle.matching.map((entry) => entry.trialIndex));
     const nextTrialIndex = bundle.session.matchingTrialOrder.find((trialIndex) => !answeredTrialIndexes.has(trialIndex)) ?? trialCount + 1;
     return {
@@ -1358,9 +1362,9 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
     answered_at: nowIso()
   };
 
-  const { error } = await client.from("matching_responses").insert(response);
-  if (error) {
-    throw error;
+  if (!existing) {
+    const { error } = await client.from("matching_responses").insert(response);
+    if (error) throw error;
   }
 
   const refreshed = await getSupabaseBundle(sessionId);
@@ -1371,29 +1375,52 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
   const answeredTrialIndexes = new Set(refreshed.matching.map((entry) => entry.trialIndex));
   const completed = answeredTrialIndexes.size >= trialCount;
   const nextTrialIndex = refreshed.session.matchingTrialOrder.find((trialIndex) => !answeredTrialIndexes.has(trialIndex)) ?? trialCount + 1;
-  await client
+  // Only the first request to record completion may trigger the export.
+  const updated = await client
     .from("sessions")
     .update({
       status: completed ? "complete" : "matching",
       updated_at: nowIso(),
       completed_at: completed ? nowIso() : null
     })
-    .eq("id", sessionId);
+    .eq("id", sessionId).is("completed_at", null).select("status,updated_at,completed_at");
+  if (updated.error) throw updated.error;
 
-  const finalBundle = await getSupabaseBundle(sessionId);
-  if (!finalBundle) {
-    throw new Error(`Session ${sessionId} was not found.`);
+  const saved = updated.data[0];
+  if (saved) {
+    refreshed.session.status = saved.status;
+    refreshed.session.completedAt = saved.completed_at;
+    refreshed.session.updatedAt = saved.updated_at;
   }
 
   return {
-    bundle: finalBundle,
-    response: mapMatchingRow(response),
+    bundle: refreshed,
+    response: existing ?? mapMatchingRow(response),
+    justCompleted: completed && updated.data.length === 1,
     nextTrialIndex,
     completed
   };
 }
 
-function isSupabaseMode() {
+export async function saveNvlt(sessionId: string, nvlt: NonNullable<ParticipantQuestionnaire["nvlt"]>) {
+  if (!isSupabaseMode()) {
+    updateBundle(sessionId, bundle => {
+      if (!bundle.questionnaire || bundle.session.completedAt) throw new Error("No active questionnaire");
+      bundle.questionnaire.nvlt = nvlt;
+      bundle.session.updatedAt = nowIso();
+    });
+    return;
+  }
+  const db = getSupabaseClient();
+  const { data, error } = await db.from("sessions").select("questionnaire").eq("id", sessionId).single();
+  if (error || !data.questionnaire) throw new Error("Missing questionnaire");
+  const result = await db.from("sessions").update({
+    questionnaire: { ...data.questionnaire, nvlt }, updated_at: nowIso()
+  }).eq("id", sessionId).is("completed_at", null).select("id").single();
+  if (result.error) throw result.error;
+}
+
+export function isSupabaseMode() {
   return getStorageMode() === "supabase";
 }
 
@@ -1434,7 +1461,7 @@ export function saveRecognitionResponse(sessionId: string, input: RecognitionInp
 }
 
 export function saveMatchingResponse(sessionId: string, input: MatchingInput) {
-  return (isSupabaseMode() ? saveMatchingResponseSupabase(sessionId, input) : saveMatchingResponseLocal(sessionId, input)) as ReturnType<typeof saveMatchingResponseLocal>;
+  return (isSupabaseMode() ? saveMatchingResponseSupabase(sessionId, input) : saveMatchingResponseLocal(sessionId, input)) as ReturnType<typeof saveMatchingResponseLocal> & { justCompleted?: boolean };
 }
 
 export function __resetStoreForTests() {

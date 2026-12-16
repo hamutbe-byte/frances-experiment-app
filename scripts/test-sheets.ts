@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { syncSheets } from "@/lib/sheets";
+import { makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
+import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 
 async function test() {
+  let attempts = 0;
+  queueAnswer("test", async () => { if (!attempts++) throw new Error("temporary failure"); });
+  await flushAnswers("test");
+  await flushAnswers("test");
+  assert.equal(attempts, 2);
+  const tabs = makeTabs([{ id: "test", questionnaire: { nvlt: { questions: [] } } }],
+    [[{ session_id: "test", trial_index: 1 }, { session_id: "test", trial_index: 2 }], [], [], [], [], []]);
+  assert.deepEqual(tabs[0].rows[1][tabs[0].rows[0].indexOf("nvlt")], { questions: [] });
+  const requests = sessionRequests(tabs[1], {
+    sheetId: 2, title: tabs[1].title, gridProperties: { rowCount: 5, columnCount: 20 }
+  }, [tabs[1].rows[0], ["other"], tabs[1].rows[1]], "test") as Record<string, any>[];
+  assert.equal(requests[1].updateCells.start.rowIndex, 2);
+  assert.equal(requests[2].appendCells.rows.length, 1);
   const secret = "x".repeat(40);
   process.env.CRON_SECRET = secret;
   process.env.SUPABASE_URL = "https://example.invalid";

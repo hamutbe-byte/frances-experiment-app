@@ -28,7 +28,7 @@ export function ResearchConsentGate({ studySlug, alwaysShow = false }: ResearchC
   });
 
   if (hasConsented && !alwaysShow) {
-    return <StartPhaseClient studySlug={studySlug} />;
+    return <StartPhaseClient studySlug={studySlug} consentAcceptedAt={window.sessionStorage.getItem(storageKey + ":at") ?? undefined} />;
   }
 
   return (
@@ -50,6 +50,7 @@ export function ResearchConsentGate({ studySlug, alwaysShow = false }: ResearchC
           className="button"
           onClick={() => {
             window.sessionStorage.setItem(storageKey, "accepted");
+            window.sessionStorage.setItem(storageKey + ":at", new Date().toISOString());
             setHasConsented(true);
             if (alwaysShow) {
               router.push(buildStudyPath(studySlug, "start"));

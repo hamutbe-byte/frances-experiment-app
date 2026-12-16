@@ -8,7 +8,8 @@ const questionnaire = [
   "englishCourseLevel", "countryOfBirth", "ageAtImmigration", "immigrationCountry",
   "immigrationYears", "educationLevel", "educationLevelOther", "otherImmigrationDetails",
   "hasVisionProblem", "hasHearingImpairment", "hasLanguageDisability", "hasLearningDisability",
-  "hasAttentionDisorder", "disabilityExplanation", "languageProfiles"
+  "hasAttentionDisorder", "disabilityExplanation", "languageProfiles",
+  "todayDate", "consentAcceptedAt", "questionnaireDurationMs", "nvlt"
 ];
 
 const phases = [
@@ -50,12 +51,13 @@ export function makeTabs(sessions: Row[], responses: Row[][]): Tab[] {
   return tabs;
 }
 
-async function loadTabs() {
+async function loadTabs(sessionId?: string) {
   const db = getSupabaseClient();
   async function read(table: string, fields: string, key: string) {
     const rows: Row[] = [];
     for (;;) {
       let query = db.from(table).select(fields, { count: "exact" });
+      if (sessionId) query = query.eq(table === "sessions" ? "id" : "session_id", sessionId);
       if (table === "sessions") {
         query = query.eq("study_slug", process.env.NEXT_PUBLIC_DEFAULT_STUDY_SLUG?.trim() || "frances-2020");
       } else {
@@ -69,6 +71,7 @@ async function loadTabs() {
     }
   }
   const sessions = await read("sessions", ["id", "device", "study_slug", "version_id", "questionnaire", ...metadata].join(","), "id");
+  if (sessionId && (sessions.length !== 1 || !sessions[0].completed_at)) throw new Error("Missing completion");
   const responses = await Promise.all(phases.map(([, table, fields]) =>
     read(table, "session_id," + fields.split(" ").join(","), fields.split(" ")[0])
   ));
@@ -101,7 +104,46 @@ export function refreshRequests(tab: Tab, grid: Grid) {
   return requests;
 }
 
-export async function syncSheets() {
+// Column A identifies the participant. Column F is the response key (trial,
+// prompt or event ID). A participant has only one row on the first tab.
+export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sessionId: string) {
+  const requests: unknown[] = [];
+  const { sheetId } = grid;
+  const extra = tab.rows[0].length - grid.gridProperties.columnCount;
+  if (extra > 0) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: extra } });
+  const key = (row: unknown[]) => tab.title === prefix + "Participants" ? sessionId : String(row[5]);
+  const positions = new Map<string, number>();
+  current.forEach((row, i) => {
+    if (row[0] === sessionId) positions.set(key(row), i);
+  });
+  const append = [];
+  for (const [i, row] of tab.rows.entries()) {
+    const rowIndex = i === 0 ? 0 : positions.get(key(row));
+    const values = row.map(cell);
+    if (rowIndex === undefined) append.push({ values });
+    else requests.push({ updateCells: {
+      start: { sheetId, rowIndex, columnIndex: 0 }, fields: "userEnteredValue", rows: [{ values }]
+    } });
+  }
+  if (append.length) requests.push({ appendCells: { sheetId, rows: append, fields: "userEnteredValue" } });
+  return requests;
+}
+
+export async function syncCompletedSession(sessionId: string) {
+  for (const delay of [0, 1500, 5000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try {
+      const counts = await syncSheets(sessionId);
+      console.info("Completion export verified", counts);
+      return;
+    } catch {
+      // Never log the Google request, which contains credentials and study data.
+    }
+  }
+  console.error("Completion export failed; run the protected Sheets refresh.");
+}
+
+export async function syncSheets(sessionId?: string) {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   if (!id || !/^[\w-]+$/.test(id) || !credentials.client_email || !credentials.private_key) {
@@ -115,26 +157,28 @@ export async function syncSheets() {
   const batch = (requests: unknown[]) => auth.request({
     url: url + ":batchUpdate", method: "POST", data: { requests }, timeout: 45000
   });
-  const tabs = await loadTabs();
+  const tabs = await loadTabs(sessionId);
   const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({
     url: url + "?fields=sheets(properties(sheetId,title,gridProperties))"
   });
   const grids = new Map(data.sheets.map(s => [s.properties.title, s.properties]));
   const existing = tabs.filter(tab => grids.has(tab.title));
+  const existingRows = new Map<string, unknown[][]>();
   if (existing.length) {
-    const ranges = existing.map(tab => "ranges=" + tab.title + "!A1:E1").join("&");
+    const ranges = existing.map(tab => "ranges=" + tab.title + (sessionId ? "!A:F" : "!A1:E1")).join("&");
     const headers = await auth.request<{ valueRanges: { values?: string[][] }[] }>({
       url: url + "/values:batchGet?" + ranges
     });
     if (headers.data.valueRanges.length !== existing.length ||
-      headers.data.valueRanges.some(r => JSON.stringify(r.values?.[0]) !== JSON.stringify(common))) {
+      headers.data.valueRanges.some(r => JSON.stringify(r.values?.[0]?.slice(0, common.length)) !== JSON.stringify(common))) {
       throw new Error("Unexpected spreadsheet headers");
     }
+    headers.data.valueRanges.forEach((range, i) => existingRows.set(existing[i].title, range.values ?? []));
   }
   const ids = new Set(data.sheets.map(s => s.properties.sheetId));
   let nextId = 1;
+  const requests: unknown[] = [];
   for (const tab of tabs) {
-    const requests: unknown[] = [];
     let grid = grids.get(tab.title);
     if (!grid) {
       while (ids.has(nextId)) nextId++;
@@ -143,14 +187,18 @@ export async function syncSheets() {
       } };
       requests.push({ addSheet: { properties: grid } });
     }
-    await batch([...requests, ...refreshRequests(tab, grid)]);
+    requests.push(...(sessionId
+      ? sessionRequests(tab, grid, existingRows.get(tab.title) ?? [], sessionId)
+      : refreshRequests(tab, grid)));
   }
+  await batch(requests);
   const ranges = tabs.map(tab => "ranges=" + tab.title).join("&");
   const readback = await auth.request<{ valueRanges: { values?: unknown[][] }[] }>({
     url: url + "/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&" + ranges
   });
   for (const [i, tab] of tabs.entries()) {
-    const actual = readback.data.valueRanges[i]?.values;
+    const actual = readback.data.valueRanges[i]?.values?.filter((row, index) =>
+      !sessionId || index === 0 || row[0] === sessionId);
     // Sheets omits trailing empty cells. Compare false and zero without coercion.
     if (actual?.length !== tab.rows.length || tab.rows.some((row, r) =>
       row.some((value, c) => {

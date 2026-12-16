@@ -7,9 +7,10 @@ import { BilingualInstructionText } from "@/components/bilingual-instruction-tex
 import { useResolvedContent } from "@/components/content-provider";
 import { EditableContentText } from "@/components/editable-content-text";
 import { formatContent } from "@/lib/content";
-import { buildStudyPathWithSession, submitMatchingRequest, updateCachedSessionBundle } from "@/lib/session-client";
+import { buildStudyPathWithSession, clearCachedSessionBundle, submitMatchingRequest, updateCachedSessionBundle } from "@/lib/session-client";
 import { getStudyOrThrow } from "@/lib/study";
 import { useStageTelemetry } from "@/lib/telemetry";
+import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 import type { MatchingTrial, SessionBundle } from "@/lib/types";
 import { useStudySessionBundle } from "@/components/use-study-session-bundle";
 
@@ -35,6 +36,7 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
+  const [retry, setRetry] = useState<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const study = useMemo(() => getStudyOrThrow(studySlug), [studySlug]);
 
@@ -91,7 +93,7 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
   }, [bundle, searchParams, study.matchingTrials, studySlug]);
 
   async function submitAnswer(answer: "yes" | "no") {
-    if (isFinished || !sessionId || !trial || startedAt === null || isPending) {
+    if (retry || isFinished || !sessionId || !trial || startedAt === null || isPending) {
       return;
     }
 
@@ -102,6 +104,29 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
     nextAnswered.add(trial.trialIndex);
     const nextTrial = firstUnansweredTrial(nextAnswered);
     const completed = !nextTrial;
+    const write = () => submitMatchingRequest(sessionId, trial.trialIndex, answer, responseTimeMs);
+    if (completed) {
+      const finish = async () => {
+        setRetry(null);
+        setIsPending(true);
+        try {
+          await flushAnswers(sessionId);
+          const result = await write();
+          if (!result.completed) throw new Error("Incomplete session");
+          clearCachedSessionBundle(studySlug, sessionId);
+          setIsFinished(true);
+          setTrial(null);
+          setStartedAt(null);
+        } catch {
+          setRetry(() => finish);
+        } finally {
+          setIsPending(false);
+        }
+      };
+      await finish();
+      return;
+    }
+    queueAnswer(sessionId, write);
 
     updateCachedSessionBundle<SessionBundle>(studySlug, sessionId, (current) => {
       if (current.matching.some((entry) => entry.trialIndex === trial.trialIndex)) {
@@ -125,24 +150,11 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
         ],
         session: {
           ...current.session,
-          status: completed ? "complete" : "matching",
-          completedAt: completed ? new Date().toISOString() : current.session.completedAt,
+          status: "matching",
           updatedAt: new Date().toISOString()
         }
       };
     });
-
-    void submitMatchingRequest(sessionId, trial.trialIndex, answer, responseTimeMs).catch((caughtError) => {
-      console.error(caughtError);
-    });
-
-    if (completed) {
-      setTrial(null);
-      setStartedAt(null);
-      setIsFinished(true);
-      setIsPending(false);
-      return;
-    }
 
     setAnsweredTrialIndexes(nextAnswered);
     showTrial(nextTrial);
@@ -164,7 +176,14 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isFinished, isPending, sessionId, startedAt, trial]);
+  }, [isFinished, isPending, retry, sessionId, startedAt, trial]);
+
+  if (retry) {
+    return <section className="panel error-card">
+      <p role="alert">{appText.study.matching.saveError}</p>
+      <button type="button" className="button" onClick={retry}>נסו שוב</button>
+    </section>;
+  }
 
   if (sessionError || error) {
     return (

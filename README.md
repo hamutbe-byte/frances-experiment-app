@@ -13,12 +13,19 @@ visibility and copy/paste events. It verifies the seven event types in Supabase.
 The first recall trial will have a synthetic paste; exclude automatedTest sessions
 from participant analyses. The flag does not enable telemetry on the server.
 
+Set PARTICIPANT_CHECK_NVLT=true for a bot run through the home page with the
+default two NVLT levels. The direct /study/frances-2020/start link skips NVLT.
+
 ## Private Google Sheets mirror
 
-Supabase remains authoritative. A Vercel production cron refreshes seven reserved
-tabs daily during the 03:00 UTC hour (Hobby scheduling). No Google requests run
-in participant sessions. The first sync includes existing and unfinished sessions
-for NEXT_PUBLIC_DEFAULT_STUDY_SLUG (default frances-2020), including tests.
+Supabase remains authoritative. The final matching save schedules an asynchronous
+export after the HTTP response. The job updates only that session in seven reserved
+tabs, reads the cells back and retries on failure. There is no daily schedule.
+The manual refresh below rebuilds all tabs including unfinished sessions, tests and
+late events. Run it outside collection hours if logs report a failed completion export.
+New questionnaire records include the consent click time when available,
+questionnaireDurationMs and, for the full flow, nvlt JSON (one-based selections,
+null for skipped prompts and cumulative time per question in ms).
 
 1. Create a **blank, restricted** [spreadsheet](https://sheets.new) in an approved
    research account. Copy the ID between /d/ and /edit in its URL.

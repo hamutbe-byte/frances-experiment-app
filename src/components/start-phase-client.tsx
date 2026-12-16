@@ -7,7 +7,7 @@ import { useResolvedContent } from "@/components/content-provider";
 import { EditableQuestionnaireText } from "@/components/editable-questionnaire-text";
 import { QuestionnairePromptText } from "@/components/questionnaire-prompt-text";
 import { getDeviceSnapshot } from "@/lib/browser";
-import { createSessionRequest, saveCurrentSessionId } from "@/lib/session-client";
+import { appendSessionToPath, createSessionRequest, saveCurrentSessionId } from "@/lib/session-client";
 import type { ParticipantQuestionnaireInput } from "@/lib/types";
 import { countryOptions } from "@/content/country-options";
 
@@ -15,6 +15,7 @@ import { countryOptions } from "@/content/country-options";
 
 interface StartPhaseClientProps {
   studySlug: string;
+  consentAcceptedAt?: string;
 }
 
 interface PercentageEntryFormState {
@@ -231,7 +232,8 @@ function PercentageSelect(props: {
   );
 }
 
-export function StartPhaseClient({ studySlug }: StartPhaseClientProps) {
+export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseClientProps) {
+  const [openedAt] = useState(() => performance.now());
   const router = useRouter();
   const searchParams = useSearchParams();
   const { snapshot } = useResolvedContent();
@@ -430,6 +432,8 @@ export function StartPhaseClient({ studySlug }: StartPhaseClientProps) {
       lastName: form.lastName.trim(),
       firstName: form.firstName.trim(),
       todayDate: form.todayDate.trim(),
+      consentAcceptedAt,
+      questionnaireDurationMs: Math.round(performance.now() - openedAt),
       age: parseOptionalNumber(form.age),
       dateOfBirth: "",
       gender: form.gender,
@@ -522,7 +526,7 @@ export function StartPhaseClient({ studySlug }: StartPhaseClientProps) {
       saveCurrentSessionId(studySlug, result.session.id);
       const nextPath = searchParams.get("next") ?? result.nextPath;
       startTransition(() => {
-        router.push(nextPath);
+        router.push(nextPath.startsWith("/nvlt?") ? appendSessionToPath(nextPath, result.session.id) : nextPath);
       });
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : questionnaireText.validation.generic);

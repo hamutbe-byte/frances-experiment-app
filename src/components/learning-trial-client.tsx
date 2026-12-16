@@ -8,6 +8,7 @@ import { EditableContentText } from "@/components/editable-content-text";
 import { buildStudyPathWithSession, submitComprehensionRequest, updateCachedSessionBundle } from "@/lib/session-client";
 import { getLearningTrialOrThrow, getStudyOrThrow } from "@/lib/study";
 import { useStageTelemetry } from "@/lib/telemetry";
+import { queueAnswer } from "@/lib/answer-writes";
 import type { SessionBundle, YesNoAnswer } from "@/lib/types";
 import { useStudySessionBundle } from "@/components/use-study-session-bundle";
 
@@ -117,9 +118,7 @@ export function LearningTrialClient({ studySlug, trialIndex, progressLabel }: Le
       };
     });
 
-    void submitComprehensionRequest(sessionId, trialIndex, answer, responseTimeMs).catch((caughtError) => {
-      console.error(caughtError);
-    });
+    queueAnswer(sessionId, () => submitComprehensionRequest(sessionId, trialIndex, answer, responseTimeMs));
 
     startTransition(() => {
       router.push(nextLearningPath);
