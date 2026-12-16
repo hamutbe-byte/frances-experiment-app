@@ -124,6 +124,14 @@ export default async function AdminSessionDetailPage({ params }: Props) {
               <span className="meta-label">Completion Code</span>
               <span className="meta-value">{bundle.session.completionCode}</span>
             </div>
+            <div className="meta-card">
+              <span className="meta-label">Edit mode deployment</span>
+              <span className="meta-value">{String(bundle.session.device.editModeDeployment ?? "Unknown")}</span>
+            </div>
+            <div className="meta-card">
+              <span className="meta-label">Automated test</span>
+              <span className="meta-value">{String(bundle.session.device.automatedTest ?? "Unknown")}</span>
+            </div>
           </div>
 
           {bundle.questionnaire ? (

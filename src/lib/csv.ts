@@ -38,7 +38,9 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
       "participant_writing_preference",
       "participant_listening_preference",
       "participant_has_attention_disorder",
-      "participant_mother_tongue_exposure_age"
+      "participant_mother_tongue_exposure_age",
+      "edit_mode_deployment",
+      "automated_test"
     ].join(",")
   ];
 
@@ -73,7 +75,9 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
         bundle.questionnaire?.listeningPreference?.filter((entry) => entry.language || entry.percentage)
           .map((entry) => `${entry.language}: ${entry.percentage}`).join(" | "),
         bundle.questionnaire?.hasAttentionDisorder,
-        bundle.questionnaire?.languageProfiles[0]?.motherTongueExposureAge
+        bundle.questionnaire?.languageProfiles[0]?.motherTongueExposureAge,
+        bundle.session.device.editModeDeployment,
+        bundle.session.device.automatedTest
       ]
         .map(escapeCsv)
         .join(",")

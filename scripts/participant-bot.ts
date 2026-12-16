@@ -349,6 +349,7 @@ async function verifyDatabase(sessionId: string) {
   }
 
   assert.ok(sessionRow.questionnaire, "Expected questionnaire to be stored in public.sessions.questionnaire.");
+  assert.equal(sessionRow.device?.automatedTest, true, "Expected the session to be marked as a bot run.");
 
   const [comprehension, distractor, recall, recognition, matching, telemetry] = await Promise.all([
     supabase.from("comprehension_responses").select("trial_index").eq("session_id", sessionId),
@@ -381,6 +382,15 @@ async function main() {
     viewport: { width: 1440, height: 900 },
     locale: "he-IL",
     timezoneId: "Asia/Jerusalem"
+  });
+  await context.route(appUrl("/api/session"), async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") {
+      await route.continue();
+      return;
+    }
+
+    await route.continue({ headers: { ...request.headers(), "x-frances-automated-test": "participant-bot" } });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(timeoutMs);

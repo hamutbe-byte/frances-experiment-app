@@ -84,6 +84,8 @@ export interface StudyData {
 }
 
 export interface DeviceSnapshot {
+  editModeDeployment?: boolean;
+  automatedTest?: boolean;
   userAgent: string;
   viewportWidth: number;
   viewportHeight: number;

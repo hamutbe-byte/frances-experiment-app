@@ -808,6 +808,40 @@ async function main() {
     assert.equal(getSessionBundle(payload.session.id)?.questionnaire?.gender, "female");
   });
 
+  await run("session creation persists edit-mode and bot flags independently", async () => {
+    setIsolatedStoreDir("session-markers");
+    const previous = process.env.NEXT_PUBLIC_CONTENT_EDITOR_ENABLED;
+    try {
+      for (const editModeDeployment of [false, true]) {
+        process.env.NEXT_PUBLIC_CONTENT_EDITOR_ENABLED = String(editModeDeployment);
+        for (const automatedTest of [false, true]) {
+          const response = await createSessionPost(new Request("http://localhost/api/session", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(automatedTest ? { "x-frances-automated-test": "participant-bot" } : {})
+            },
+            body: JSON.stringify({
+              studySlug: "frances-2020",
+              device: { ...sampleDevice(), editModeDeployment: !editModeDeployment, automatedTest: !automatedTest }
+            })
+          }));
+          assert.equal(response.status, 200);
+          const { session } = await response.json();
+          const device = getSessionBundle(session.id)?.session.device;
+          assert.equal(device?.editModeDeployment, editModeDeployment);
+          assert.equal(device?.automatedTest, automatedTest);
+        }
+      }
+    } finally {
+      if (previous === undefined) {
+        delete process.env.NEXT_PUBLIC_CONTENT_EDITOR_ENABLED;
+      } else {
+        process.env.NEXT_PUBLIC_CONTENT_EDITOR_ENABLED = previous;
+      }
+    }
+  });
+
   await run("comprehension API advances the flow to the next trial", async () => {
     setIsolatedStoreDir("api-comprehension");
 
