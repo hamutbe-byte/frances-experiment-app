@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { requireAdmin } from "@/lib/admin-page";
 import { getSessionBundle } from "@/lib/store";
 import type { SessionBundle } from "@/lib/types";
 
@@ -46,6 +47,7 @@ function formatDisabilities(questionnaire: SessionBundle["questionnaire"]) {
 }
 
 export default async function AdminSessionDetailPage({ params }: Props) {
+  await requireAdmin();
   const { id } = await params;
   const bundle = await getSessionBundle(id);
   if (!bundle) {

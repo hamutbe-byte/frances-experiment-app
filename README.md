@@ -4,6 +4,16 @@ Responsive Next.js implementation of the Frances et al. (2020) contextual divers
 
 Current scope: training phase, distractor placeholder, recall, recognition, and picture-word matching.
 
+## Admin sign-in
+
+On Vercel, set ADMIN_PASSWORD as a sensitive server-only variable (at least 20
+printable ASCII characters). Redeploy after changes. Open /admin/sessions over
+HTTPS and sign in as admin. Missing or invalid configuration denies access.
+Use a private window and close it when finished to clear browser Basic credentials.
+Keep NEXT_PUBLIC_ENABLE_DEV_TOOLS and NEXT_PUBLIC_CONTENT_EDITOR_ENABLED false
+on Vercel. The content editor is local only. For local editing, enable both
+flags in .env.local and bind the local server to loopback only.
+
 ## Telemetry verification
 
 Set NEXT_PUBLIC_ENABLE_TELEMETRY=true before building the app. In PowerShell use

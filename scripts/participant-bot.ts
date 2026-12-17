@@ -453,6 +453,14 @@ async function verifyDatabase(sessionId: string) {
 }
 
 async function verifyExtraction(sessionId: string) {
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname)) {
+    for (const format of ["json", "csv"]) {
+      const response = await fetch(appUrl("/admin/export?format=" + format), { method: "HEAD" });
+      assert.equal(response.status, 401, "Hosted exports must require authentication");
+    }
+    log("Anonymous access to hosted exports blocked.");
+    return;
+  }
   const json = await fetchJson<{ sessions: Array<{ session: { id: string } }> }>("/admin/export?format=json");
   assert.ok(json.sessions.some((entry) => entry.session.id === sessionId), "Expected admin export JSON to include the participant session.");
 

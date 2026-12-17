@@ -1,10 +1,12 @@
 import Link from "next/link";
 
+import { requireAdmin } from "@/lib/admin-page";
 import { listSessionBundles } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminSessionsPage() {
+  await requireAdmin();
   const bundles = await listSessionBundles();
 
   return (

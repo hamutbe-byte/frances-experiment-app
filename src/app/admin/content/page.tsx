@@ -14,7 +14,11 @@ const screenLabels: Record<(typeof editableScreens)[number], string> = {
   matching: "התאמה"
 };
 
+import { notFound } from "next/navigation";
+import { localEditor } from "@/lib/admin-auth";
+
 export default function AdminContentPage() {
+  if (!localEditor()) notFound();
   const studySlug = getDefaultStudySlug();
   const questionnairePath = `/study/${studySlug}/start`;
   const nvltPath = "/nvlt";

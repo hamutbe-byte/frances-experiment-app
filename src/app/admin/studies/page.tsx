@@ -1,11 +1,13 @@
 import Link from "next/link";
 
+import { requireAdmin } from "@/lib/admin-page";
 import { listSessionBundles } from "@/lib/store";
 import { getStudyOrThrow } from "@/lib/study";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminStudiesPage() {
+  await requireAdmin();
   const study = getStudyOrThrow("frances-2020");
   const bundles = await listSessionBundles();
   const versionCounts = study.versions.map((version) => ({

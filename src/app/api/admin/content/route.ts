@@ -35,7 +35,10 @@ interface DeleteContentBody {
   uiKeys?: string[];
 }
 
+import { localEditor } from "@/lib/admin-auth";
+
 export async function GET() {
+  if (!localEditor()) return new Response(null, { status: 404 });
   const { overrides, snapshot, styleOverrides } = getResolvedContentWithOverrides();
   const ui = getResolvedUiWithOverrides();
 
@@ -52,6 +55,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!localEditor()) return new Response(null, { status: 404 });
   try {
     const body = (await request.json()) as SaveContentBody;
     const nextOverrides = body.overrides ?? {};
@@ -110,6 +114,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!localEditor()) return new Response(null, { status: 404 });
   try {
     const body = (await request.json().catch(() => ({}))) as DeleteContentBody;
     const hasKeysProp = "keys" in body;
