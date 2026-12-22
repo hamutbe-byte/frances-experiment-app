@@ -11,6 +11,11 @@ import { appendSessionToPath, createSessionRequest, saveCurrentSessionId } from 
 import type { ParticipantQuestionnaireInput } from "@/lib/types";
 import { countryOptions } from "@/content/country-options";
 
+function countryCode(input: string) {
+  const value = input.trim();
+  return countryOptions.find(country => country.label === value || country.value === value.toUpperCase())?.value ?? "";
+}
+
 // EditableContentText is still the primitive behind the questionnaire text wrappers.
 
 interface StartPhaseClientProps {
@@ -58,6 +63,7 @@ interface LanguageProfileFormState {
 interface QuestionnaireFormState {
   lastName: string;
   firstName: string;
+  email: string;
   todayDate: string;
   age: string;
   gender: string;
@@ -243,6 +249,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
   const [form, setForm] = useState<QuestionnaireFormState>({
     lastName: "",
     firstName: "",
+    email: "",
     todayDate: getTodayDateValue(),
     age: "",
     gender: "",
@@ -258,7 +265,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     englishCourseLevel: "",
     countryOfBirth: "",
     ageAtImmigration: "",
-    immigrationCountry: "not_applicable",
+    immigrationCountry: "לא רלוונטי",
     immigrationYears: "",
     educationLevel: "",
     educationLevelOther: "",
@@ -273,7 +280,10 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     languageProfiles: Array.from({ length: initialLanguageProfileCount }, () => makeEmptyLanguageProfile("עברית"))
   });
 
-  const showAgeAtImmigration = form.countryOfBirth !== "" && form.countryOfBirth !== "IL";
+  const birthCountry = countryCode(form.countryOfBirth);
+  const otherCountry = form.immigrationCountry.trim() === "לא רלוונטי" || !form.immigrationCountry.trim()
+    ? "not_applicable" : countryCode(form.immigrationCountry);
+  const showAgeAtImmigration = birthCountry !== "" && birthCountry !== "IL";
   const showAcademicEnglishPlacement = form.englishCourseLevel === "advanced_b";
   const firstLanguage = form.languageProfiles[0]?.language.trim() ?? "";
   const firstLanguageIsEnglish = firstLanguage === "אנגלית" || firstLanguage.toLowerCase() === "english";
@@ -409,6 +419,8 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
   }
 
   function validateForm() {
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return "נא להזין כתובת דוא״ל תקינה";
+    if ((form.countryOfBirth.trim() && !birthCountry) || !otherCountry) return "נא לבחור מדינה מהרשימה";
     const groups: Array<[PercentageField, string]> = [
       ["currentExposure", "חשיפה נוכחית"],
       ["readingPreference", "העדפת קריאה"],
@@ -431,6 +443,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     return {
       lastName: form.lastName.trim(),
       firstName: form.firstName.trim(),
+      email: form.email.trim(),
       todayDate: form.todayDate.trim(),
       consentAcceptedAt,
       questionnaireDurationMs: Math.round(performance.now() - openedAt),
@@ -461,9 +474,9 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
       yearsOfEducation: parseOptionalNumber(form.yearsOfEducation),
       academicEnglishPlacement: showAcademicEnglishPlacement ? form.academicEnglishPlacement : "",
       englishCourseLevel: form.englishCourseLevel,
-      countryOfBirth: form.countryOfBirth,
+      countryOfBirth: birthCountry,
       ageAtImmigration: showAgeAtImmigration ? parseOptionalNumber(form.ageAtImmigration) : null,
-      immigrationCountry: form.immigrationCountry.trim(),
+      immigrationCountry: otherCountry,
       immigrationYears: parseOptionalNumber(form.immigrationYears),
       educationLevel: form.educationLevel,
       educationLevelOther: form.educationLevelOther.trim(),
@@ -545,6 +558,13 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
       <section className="form-section">
         <div className="form-grid form-grid-three">
           <label className="form-field">
+            <EditableQuestionnaireText contentKey="questionnaireText.participant.firstName">
+              {questionnaireText.participant.firstName}
+            </EditableQuestionnaireText>
+            <input className="text-input" type="text" value={form.firstName} onChange={(event) => updateField("firstName", event.target.value)} />
+          </label>
+
+          <label className="form-field">
             <EditableQuestionnaireText contentKey="questionnaireText.participant.lastName">
               {questionnaireText.participant.lastName}
             </EditableQuestionnaireText>
@@ -552,10 +572,10 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
           </label>
 
           <label className="form-field">
-            <EditableQuestionnaireText contentKey="questionnaireText.participant.firstName">
-              {questionnaireText.participant.firstName}
+            <EditableQuestionnaireText contentKey="questionnaireText.participant.email">
+              {questionnaireText.participant.email}
             </EditableQuestionnaireText>
-            <input className="text-input" type="text" value={form.firstName} onChange={(event) => updateField("firstName", event.target.value)} />
+            <input className="text-input" type="email" dir="ltr" autoComplete="email" value={form.email} onChange={event => updateField("email", event.target.value)} />
           </label>
 
               <label className="form-field">
@@ -699,18 +719,12 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
           <QuestionnairePromptText contentKey="questionnaireText.prompts.countryOfBirth">
             {renumberPrompt(questionnaireText.prompts.countryOfBirth, 8)}
           </QuestionnairePromptText>
-          <select
-            className="select-input"
-            value={form.countryOfBirth}
-            onChange={(event) => updateField("countryOfBirth", event.target.value)}
-          >
-            <option value="">בחרו מדינה</option>
-            {countryOptions.map((country) => (
-              <option key={country.value} value={country.value}>
-                {country.label}
-              </option>
-            ))}
-          </select>
+          <input className="text-input" type="search" list="countryOfBirth-options" placeholder="בחרו מדינה"
+            value={form.countryOfBirth} onFocus={event => event.target.select()}
+            onChange={event => updateField("countryOfBirth", event.target.value)} />
+          <datalist id="countryOfBirth-options">
+            {countryOptions.map(country => <option key={country.value} value={country.label} label={country.value} />)}
+          </datalist>
         </label>
       </section>
 
@@ -742,18 +756,13 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
             <EditableQuestionnaireText contentKey="questionnaireText.prompts.immigrationCountryLabel">
               {questionnaireText.prompts.immigrationCountryLabel}
             </EditableQuestionnaireText>
-            <select
-              className="select-input"
-              value={form.immigrationCountry}
-              onChange={(event) => updateField("immigrationCountry", event.target.value)}
-            >
-              <option value="not_applicable">לא רלוונטי</option>
-              {countryOptions.map((country) => (
-                <option key={country.value} value={country.value}>
-                  {country.label}
-                </option>
-              ))}
-            </select>
+            <input className="text-input" type="search" list="immigrationCountry-options" placeholder="בחרו מדינה"
+              value={form.immigrationCountry} onFocus={event => event.target.select()}
+              onChange={event => updateField("immigrationCountry", event.target.value)} />
+            <datalist id="immigrationCountry-options">
+              <option value="לא רלוונטי" />
+              {countryOptions.map(country => <option key={country.value} value={country.label} label={country.value} />)}
+            </datalist>
           </label>
           <label className="form-field">
             <EditableQuestionnaireText contentKey="questionnaireText.prompts.immigrationYearsLabel">

@@ -2,7 +2,8 @@ import type { SessionBundle } from "@/lib/types";
 
 function escapeCsv(value: string | number | boolean | null | undefined) {
   const normalised = value ?? "";
-  const text = String(normalised);
+  const text = typeof normalised === "string" && /^\s*[=+@-]/.test(normalised)
+    ? "'" + normalised : String(normalised);
   if (text.includes(",") || text.includes("\"") || text.includes("\n")) {
     return `"${text.replace(/"/g, "\"\"")}"`;
   }
@@ -40,7 +41,8 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
       "participant_has_attention_disorder",
       "participant_mother_tongue_exposure_age",
       "edit_mode_deployment",
-      "automated_test"
+      "automated_test",
+      "first_name", "last_name", "email", "years_of_education", "consent_accepted_at", "questionnaire_duration_ms"
     ].join(",")
   ];
 
@@ -77,7 +79,13 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
         bundle.questionnaire?.hasAttentionDisorder,
         bundle.questionnaire?.languageProfiles[0]?.motherTongueExposureAge,
         bundle.session.device.editModeDeployment,
-        bundle.session.device.automatedTest
+        bundle.session.device.automatedTest,
+        bundle.questionnaire?.firstName,
+        bundle.questionnaire?.lastName,
+        bundle.questionnaire?.email,
+        bundle.questionnaire?.yearsOfEducation,
+        bundle.questionnaire?.consentAcceptedAt,
+        bundle.questionnaire?.questionnaireDurationMs
       ]
         .map(escapeCsv)
         .join(",")

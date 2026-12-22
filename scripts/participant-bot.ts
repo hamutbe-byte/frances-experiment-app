@@ -172,8 +172,9 @@ async function fillMatrixSection(section: Locator, rows: Array<{ value: string; 
 
 async function fillQuestionnaire(page: Page) {
   const personal = page.locator("section.form-section").first();
-  await personal.locator('input[type="text"]').first().fill("כהן");
-  await personal.locator('input[type="text"]').nth(1).fill("נועה");
+  await personal.locator('input[type="text"]').first().fill("נועה");
+  await personal.locator('input[type="text"]').nth(1).fill("כהן");
+  await personal.locator('input[type="email"]').fill("study-bot@example.invalid");
   await personal.locator('input[type="number"]').fill("29");
   await personal.locator('input[name="gender"]').nth(1).check();
 
@@ -218,9 +219,9 @@ async function fillQuestionnaire(page: Page) {
   await education.locator('input[type="number"]').fill("16");
   await education.locator('input[name="english-course-level"][value="advanced_b"]').check();
   await education.locator('input[name="academic-english-placement"][value="pre_basic_a"]').check();
-  await sections.nth(8).locator("select").selectOption("US");
+  await sections.nth(8).locator('input[type="search"]').fill("US");
   await sections.nth(9).locator('input[type="number"]').fill("12");
-  await sections.nth(10).locator("select").selectOption("GB");
+  await sections.nth(10).locator('input[type="search"]').fill("GB");
   await sections.nth(10).locator('input[type="number"]').fill("2");
   await sections.locator('input[type="checkbox"]').last().check();
 
@@ -374,7 +375,7 @@ async function completeMatching(page: Page, sessionId: string) {
     const trial = study.matchingTrials.find((entry) => entry.trialIndex === trialIndex);
     assert.ok(trial, `Missing matching trial ${trialIndex}.`);
 
-    await answerButtons.nth(trial.correctAnswer === "no" ? 0 : 1).click();
+    await answerButtons.nth(trial.correctAnswer === "yes" ? 0 : 1).click();
     await waitForSessionBundle(sessionId, { matching: position + 1 });
   }
 

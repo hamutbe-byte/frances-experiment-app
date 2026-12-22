@@ -1,0 +1,6 @@
+{
+  "overrides": {
+    "fontSizes.pill": "0.94rem",
+    "fontSizes.questionLabel": "1rem"
+  }
+}

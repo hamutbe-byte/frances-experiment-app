@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import deployed from "@/content/deployed/ui-overrides.json";
 import path from "node:path";
 
 import type { EditableUiOverrides } from "@/lib/types";
@@ -27,7 +28,7 @@ function ensureUiStoreFile() {
 
 function readUiStoreFile(): UiStoreFile {
   if (!fs.existsSync(getUiStorePath())) {
-    return { overrides: {} };
+    return process.env.VERCEL ? deployed as UiStoreFile : { overrides: {} };
   }
 
   const raw = fs.readFileSync(getUiStorePath(), "utf8");

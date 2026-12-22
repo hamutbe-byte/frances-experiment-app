@@ -27,7 +27,7 @@ import { readContentOverrides } from "@/lib/content-store";
 import { readContentStyleOverrides } from "@/lib/content-style-store";
 import { getResolvedUiSnapshot } from "@/lib/ui-config-server";
 import { readUiOverrides } from "@/lib/ui-store";
-import { bundlesToResponsesCsv } from "@/lib/csv";
+import { bundlesToCsv, bundlesToResponsesCsv } from "@/lib/csv";
 import {
   __resetStoreForTests,
   createSession,
@@ -65,6 +65,7 @@ function sampleQuestionnaire(): ParticipantQuestionnaireInput {
   return {
     lastName: "כהן",
     firstName: "נועה",
+    email: "test@example.invalid",
     todayDate: "2026-05-16",
     age: 29,
     dateOfBirth: "1997-08-21",
@@ -401,6 +402,8 @@ async function main() {
     assert.ok(bundle?.questionnaire);
     assert.equal(bundle?.questionnaire?.age, 29);
     assert.equal(bundle?.questionnaire?.firstName, "נועה");
+    assert.equal(bundle?.questionnaire?.email, "test@example.invalid");
+    assert.match(bundlesToCsv(listSessionBundles()), /נועה,כהן,test@example\.invalid/);
     assert.equal(bundle?.questionnaire?.gender, "female");
     assert.deepEqual(bundle?.questionnaire?.languagesByDominance.slice(0, 2), ["עברית", "אנגלית"]);
     assert.equal(bundle?.questionnaire?.currentExposure[0]?.percentage, "70%");

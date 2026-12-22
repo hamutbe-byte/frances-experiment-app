@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import deployed from "@/content/deployed/content-overrides.json";
 import path from "node:path";
 
 import type { EditableContentOverrides } from "@/lib/types";
@@ -27,7 +28,7 @@ function ensureContentStoreFile() {
 
 function readContentStoreFile(): ContentStoreFile {
   if (!fs.existsSync(getContentStorePath())) {
-    return { overrides: {} };
+    return process.env.VERCEL ? deployed as ContentStoreFile : { overrides: {} };
   }
 
   // Some editors save JSON with a UTF-8 BOM, which JSON.parse does not accept.

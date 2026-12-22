@@ -1,0 +1,309 @@
+{
+  "overrides": {
+    "instructionText.study.learning.comprehensionLabel": {
+      "fontSize": "1.1rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.participant.lastName": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.recall.recallInputLabel": {
+      "fontSize": "1.15rem",
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.recall.recognitionLabel": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.matching.questionLabel": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "appText.study.matching.progressLabel": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.distractor.taskLine": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.nvlt.pageTitle": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.nvlt.exampleSubtitle": {
+      "fontSize": "1.1rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "instructionText.nvlt.exampleTitle": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.nvlt.pageSubtitle": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.currentExposure": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.readingPreference": {
+      "fontSize": "1.05rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.yearsOfEducation": {
+      "fontSize": "1.05rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.cultures": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.highestEducation": {
+      "fontSize": "1.05rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.usaImmigrationDate": {
+      "fontSize": "1.05rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.otherImmigrationDetails": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.difficulties": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.disabilityExplanationLabel": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.profileIntro": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.ageLabels.becameFluent": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.ageLabels.beganReading": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.ageLabels.becameFluentReading": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "appText.study.instructions.loadError": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.recall.recallInputLabelEnglish": {
+      "fontSize": "1.3rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.recall.recognitionLabelEnglish": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.matching.questionLabelEnglish": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.distractor.instructionsIntro": {
+      "fontSize": "1.1rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "appText.study.learning.subtitle": {
+      "fontSize": "1.15rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.steps.1.title": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.steps.2.title": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.dominance": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.acquisition": {
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.ageWhenYou": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.englishCourseLevel": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "appText.nvlt.progressTitle": {
+      "fontSize": "1.5rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "appText.study.learning.questionTextStyle": {
+      "fontSize": "1.15rem",
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "appText.study.recall.promptTextStyle": {
+      "fontSize": "1.15rem",
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.educationOptions.4.label": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.percentagesHint": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.profileHeading": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.heading": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.knowledgePrefix": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.academicEnglishPlacementOptions.0.label": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.academicEnglishPlacementOptions.1.label": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.academicEnglishPlacementOptions.2.label": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.additionalLanguagesInstruction": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "instructionText.study.recall.recallStepInstruction": {
+      "fontSize": "1.05rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.ageAtImmigration": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.englishInstruction": {
+      "fontSize": "1.1rem",
+      "fontWeight": "bold",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.rankingSlots.0": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "researchConsentText.confirmation": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "researchConsentText.thanks": {
+      "fontSize": "1rem",
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.prompts.academicEnglishPlacement": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentPrompt": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentRows.country": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentRows.family": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentRows.schoolWork": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.proficiencyPrompt": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.learningPrompt": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.exposurePrompt": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.foreignAccent": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.nonNativeIdentification": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "appText.study.recall.progressLabel": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.learningPrompts.english": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentPrompts.motherTongue": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentPrompts.english": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.environmentPrompts.additional": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.disabilityOptions.4.label": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    },
+    "questionnaireText.languageSection.motherTongueExposureAge": {
+      "fontWeight": "normal",
+      "fontStyle": "normal"
+    }
+  }
+}

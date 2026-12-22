@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import deployed from "@/content/deployed/content-style-overrides.json";
 import path from "node:path";
 
 import type { EditableContentStyleOverrides } from "@/lib/types";
@@ -27,7 +28,7 @@ function ensureContentStyleStoreFile() {
 
 function readContentStyleStoreFile(): ContentStyleStoreFile {
   if (!fs.existsSync(getContentStyleStorePath())) {
-    return { overrides: {} };
+    return process.env.VERCEL ? deployed as ContentStyleStoreFile : { overrides: {} };
   }
 
   const raw = fs.readFileSync(getContentStyleStorePath(), "utf8");

@@ -58,6 +58,7 @@ export const questionnaireText = {
   participant: {
     lastName: "שם משפחה",
     firstName: "שם פרטי",
+    email: "כתובת דוא״ל (לא חובה)",
     todayDate: "התאריך של היום",
     age: "גיל",
     gender: "מגדר",

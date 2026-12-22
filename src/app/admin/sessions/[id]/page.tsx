@@ -143,6 +143,7 @@ export default async function AdminSessionDetailPage({ params }: Props) {
                   <span className="meta-label">Participant</span>
                   <span className="meta-value">
                     {[bundle.questionnaire.firstName, bundle.questionnaire.lastName].filter(Boolean).join(" ") || "—"}
+                    {bundle.questionnaire.email && <span dir="ltr"> ({bundle.questionnaire.email})</span>}
                   </span>
                 </div>
                 <div className="meta-card">

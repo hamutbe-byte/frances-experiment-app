@@ -233,11 +233,11 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
           />
         </div>
         <div className="answer-grid">
-          <button type="button" className="button answer-button" onClick={() => submitAnswer("no")} disabled={isPending}>
-            <strong>No</strong>
-          </button>
           <button type="button" className="button answer-button" onClick={() => submitAnswer("yes")} disabled={isPending}>
             <strong>Yes</strong>
+          </button>
+          <button type="button" className="button answer-button" onClick={() => submitAnswer("no")} disabled={isPending}>
+            <strong>No</strong>
           </button>
         </div>
       </section>

@@ -139,6 +139,7 @@ export interface ParticipantLanguageProfileInput {
 }
 
 export interface ParticipantQuestionnaireInput {
+  email?: string;
   consentAcceptedAt?: string;
   questionnaireDurationMs?: number;
   lastName: string;
