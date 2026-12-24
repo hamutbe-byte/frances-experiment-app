@@ -29,7 +29,7 @@ default two NVLT levels. The direct /study/frances-2020/start link skips NVLT.
 ## Private Google Sheets mirror
 
 Supabase remains authoritative. The final matching save schedules an asynchronous
-export after the HTTP response. The job updates only that session in seven reserved
+export after the HTTP response. The job updates only that session in eight reserved
 tabs, reads the cells back and retries on failure. There is no daily schedule.
 The manual refresh below rebuilds all tabs including unfinished sessions, tests and
 late events. Run it outside collection hours if logs report a failed completion export.
@@ -72,17 +72,16 @@ null for skipped prompts and cumulative time per question in ms).
 
 7. Verify the returned counts and check the same session_id in Frances_Participants,
    Frances_Learning, Frances_Memory, Frances_Recall, Frances_Recognition, Frances_Matching
-   and Frances_Telemetry. Telemetry may have zero rows. Flags are repeated per row;
-   blank means unknown. Arrays and nested profiles use JSON. Names, birth dates,
-   completion codes and device fingerprints are not selected for the participant tab.
-   Free text, telemetry and health answers can still identify people. Confirm approval
-   for this additional storage before enabling. Keep the file private.
+   Frances_Telemetry and Frances_Wide. Telemetry may have zero rows. Flags are repeated per row;
+   blank means unknown. Frances_Participants includes first and last names and separate personal/background fields;
+   arrays and nested language profiles remain JSON. Frances_Wide expands the same answers and results as the Wide CSV, with common session/flag columns first.
+   Email is not exported. The workbook includes identifiable research data, including names and health answers. Keep General access Restricted and share only with authorized researchers.
 
-Reserved tab values are replaced on every run, including removal of stale rows.
+On a full refresh, reserved tab values are rebuilt from Supabase, including removal of stale bot rows. The refresh refuses to overwrite a non-bot row missing from Supabase. Other tabs are untouched. Completion sync updates or appends the participant by session ID and extends wide columns without rearranging existing values.
+The authenticated admin may also initiate a full refresh with `POST /api/admin/sheets/refresh` and JSON `{ "confirm": "refresh-from-supabase" }`.
 Use separate tabs for analysis. Do not edit the first five headers. A 401 means the
 cron secret is missing, too short or wrong. For 500 check sharing, API enablement,
-credentials, conflicting tabs and Supabase. Refresh is per tab, not transactional
-across tabs; rerun after failure. Monitor Vercel logs for timeouts as data grows.
+credentials, conflicting tabs and Supabase. The Sheets batch update writes the reserved tabs together, and an export lock prevents concurrent header changes. Monitor Vercel logs for timeouts as data grows.
 Disabling sync does not delete the Google copy or its version history.
 Run `npm run test:sheets` for offline tests with fake data.
 

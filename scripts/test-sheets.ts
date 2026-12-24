@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
+import { alignSessionTab, makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 
 async function test() {
@@ -18,6 +18,11 @@ async function test() {
   }, [tabs[1].rows[0], ["other"], tabs[1].rows[1]], "test") as Record<string, any>[];
   assert.equal(requests[1].updateCells.start.rowIndex, 2);
   assert.equal(requests[2].appendCells.rows.length, 1);
+  const aligned = alignSessionTab({ title: "Frances_Wide", rows: [["session_id", "a", "c"], ["test", 0, false]] }, ["session_id", "b", "a"]);
+  assert.deepEqual(aligned.rows, [["session_id", "b", "a", "c"], ["test", undefined, 0, false]]);
+  const wideRequests = sessionRequests(aligned, { sheetId: 7, title: "Frances_Wide", gridProperties: { rowCount: 3, columnCount: 4 } }, [aligned.rows[0], ["test", "other"]], "test") as Record<string, any>[];
+  assert.equal(wideRequests[1].updateCells.start.rowIndex, 1);
+  assert.ok(!wideRequests.some(r => r.appendCells));
   const secret = "x".repeat(40);
   process.env.CRON_SECRET = secret;
   process.env.SUPABASE_URL = "https://example.invalid";
@@ -34,52 +39,91 @@ async function test() {
   let mismatch = false;
   const grids = new Map();
   const cells = new Map();
+  let lock: { metadataKey: string; metadataValue: string } | null = null;
   global.fetch = async url => {
     const table = new URL(String(url)).pathname.split("/").at(-1);
-    const session = { id: "test", device: { automatedTest: true, editModeDeployment: false },
-      questionnaire: { firstName: "PRIVATE", age: 27, languageProfiles: [{ language: "עברית" }] } };
-    const rows = !populated ? [] : table === "sessions" ? [session] : [{ session_id: "test", text: "=1+1" }];
+    const session = { id: "test", study_slug: "frances-2020", version_id: "v1", status: "complete", completed_at: "2026-01-01",
+      recall_prompt_order: [1], matching_trial_order: [1], device: { automatedTest: true, editModeDeployment: false },
+      questionnaire: { firstName: "PRIVATE", lastName: "EXAMPLE", email: "hidden@example.invalid", age: 27, submittedAt: "2026-01-01", languageProfiles: [{ language: "עברית" }] } };
+    const response = { session_id: "test", trial_index: 1, prompt_index: 1, text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
+      id: 1, created_at: "2026-01-01", stage: "learning", event_type: "resize", payload: { width: 1280 } };
+    const rows = !populated ? [] : table === "sessions" ? [session] : [response];
     return Response.json(rows, { headers: { "content-range": "0-0/" + rows.length } });
   };
-  const header = ["session_id", "edit_mode_deployment", "automated_test", "study_slug", "version_id"];
+  function values(title: string) {
+    return (cells.get(title) ?? []).map((row: { values: { userEnteredValue?: object }[] }) =>
+      row.values.map(cell => Object.values(cell.userEnteredValue ?? {})[0] ?? ""));
+  }
   Object.assign(JWT.prototype, {
     async request({ url, data }: { url: string; data: { requests: Record<string, any>[] } }) {
       if (url.includes("UNFORMATTED_VALUE")) {
-        const valueRanges = Array.from(cells.values(), rows => ({
-          values: rows.map((row: { values: { userEnteredValue?: object }[] }) =>
-            row.values.map(cell => Object.values(cell.userEnteredValue ?? {})[0] ?? ""))
-        }));
+        const valueRanges = new URL(url).searchParams.getAll("ranges").map(title => ({ values: values(title) }));
         if (mismatch) valueRanges[0].values[1][13] = 99;
         return { data: { valueRanges } };
       }
       if (url.includes("values:batchGet")) {
-        return { data: { valueRanges: Array.from(grids, () => ({ values: [conflict ? ["other"] : header] })) } };
+        return { data: { valueRanges: new URL(url).searchParams.getAll("ranges").map(range => {
+          const [title, coords] = range.split("!");
+          const rows = values(title);
+          return { values: conflict ? [["other"]] : coords === "1:1" ? rows.slice(0, 1) : rows.map((row: unknown[]) => row.slice(0, 6)) };
+        }) } };
       }
+      if (url.includes("/developerMetadata/")) return { data: lock };
       if (!data) return { data: { sheets: Array.from(grids.values(), properties => ({ properties })) } };
-      for (const { addSheet, updateCells } of data.requests) {
+      for (const { addSheet, updateCells, appendCells, appendDimension, createDeveloperMetadata, deleteDeveloperMetadata } of data.requests) {
+        if (createDeveloperMetadata) {
+          if (lock) throw Error("Lock already exists");
+          lock = createDeveloperMetadata.developerMetadata;
+        }
+        if (deleteDeveloperMetadata && lock?.metadataValue === deleteDeveloperMetadata.dataFilter.developerMetadataLookup.metadataValue) lock = null;
         if (addSheet) {
           assert.ok(!grids.has(addSheet.properties.sheetId));
           grids.set(addSheet.properties.sheetId, addSheet.properties);
         }
+        if (appendDimension) {
+          const grid = grids.get(appendDimension.sheetId);
+          grid.gridProperties[appendDimension.dimension === "ROWS" ? "rowCount" : "columnCount"] += appendDimension.length;
+        }
         if (updateCells) {
-          const grid = grids.get(updateCells.range.sheetId);
-          assert.deepEqual(updateCells.range, { sheetId: grid.sheetId });
-          cells.set(grid.title, updateCells.rows);
+          const grid = grids.get((updateCells.range ?? updateCells.start).sheetId);
+          if (updateCells.range) {
+            assert.deepEqual(updateCells.range, { sheetId: grid.sheetId });
+            cells.set(grid.title, updateCells.rows);
+          } else {
+            const rows = cells.get(grid.title) ?? [];
+            rows[updateCells.start.rowIndex] = updateCells.rows[0];
+            cells.set(grid.title, rows);
+          }
+        }
+        if (appendCells) {
+          const title = grids.get(appendCells.sheetId).title;
+          cells.set(title, [...(cells.get(title) ?? []), ...appendCells.rows]);
         }
       }
     }
   });
   const result = await GET(new Request(endpoint, { headers: { authorization: "Bearer " + secret } }));
   assert.equal(result.status, 200);
-  assert.equal(grids.size, 7);
-  assert.ok(!JSON.stringify([...cells.values()]).includes("PRIVATE"));
+  assert.equal(grids.size, 8);
+  const participant = values("Frances_Participants");
+  assert.equal(participant[1][participant[0].indexOf("firstName")], "PRIVATE");
+  assert.equal(participant[1][participant[0].indexOf("lastName")], "EXAMPLE");
+  assert.ok(!JSON.stringify([...cells.values()]).includes("hidden@example.invalid"));
+  const wide = values("Frances_Wide");
+  assert.equal(wide.length, 2);
+  assert.equal(wide[1][wide[0].indexOf("questionnaire_first_name")], "PRIVATE");
+  assert.equal(wide[1][wide[0].indexOf("telemetry_event_01_payload_width")], 1280);
   const recall = cells.get("Frances_Recall")[1].values;
   assert.equal(recall[1].userEnteredValue.boolValue, false);
   assert.equal(recall[2].userEnteredValue.boolValue, true);
   assert.deepEqual(recall[7].userEnteredValue, { stringValue: "=1+1" });
   await syncSheets();
-  assert.equal(grids.size, 7);
+  assert.equal(grids.size, 8);
   assert.equal(cells.get("Frances_Recall").length, 2);
+  await syncSheets("test");
+  await Promise.all([syncSheets("test"), syncSheets("test")]);
+  assert.equal(cells.get("Frances_Wide").length, 2);
+  assert.equal(cells.get("Frances_Participants").length, 2);
   mismatch = true;
   await assert.rejects(syncSheets(), /readback mismatch/);
   mismatch = false;
@@ -88,8 +132,14 @@ async function test() {
   await assert.rejects(syncSheets(), /headers/);
   assert.equal(cells.get("Frances_Recall").length, 2);
   conflict = false;
+  const existingParticipant = cells.get("Frances_Participants")[1].values;
+  existingParticipant[2].userEnteredValue.boolValue = false;
+  await assert.rejects(syncSheets(), /Non-bot spreadsheet rows/);
+  assert.equal(cells.get("Frances_Participants").length, 2);
+  existingParticipant[2].userEnteredValue.boolValue = true;
   await syncSheets();
   for (const rows of cells.values()) assert.equal(rows.length, 1);
+  assert.equal(lock, null);
   console.log("Sheets tests passed");
 }
 

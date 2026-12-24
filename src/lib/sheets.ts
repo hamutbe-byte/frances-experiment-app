@@ -1,15 +1,20 @@
 import { JWT } from "google-auth-library";
-import { getSupabaseClient } from "@/lib/store";
+import { randomUUID } from "node:crypto";
+import { composeBundleFromRows, getSupabaseClient } from "@/lib/store";
+import { bundlesToWideRows } from "@/lib/wide-csv";
+import type { SessionBundle } from "@/lib/types";
 
 const questionnaire = [
-  "submittedAt", "age", "gender", "languagesByDominance", "languagesByAcquisition",
+  "firstName", "lastName", "age", "gender", "countryOfBirth", "ageAtImmigration",
+  "immigrationCountry", "immigrationYears", "yearsOfEducation", "academicEnglishPlacement", "englishCourseLevel",
+  "educationLevel", "educationLevelOther", "dateOfBirth", "usaImmigrationDate", "otherImmigrationDetails",
+  "todayDate", "consentAcceptedAt", "submittedAt", "questionnaireDurationMs",
+  "languagesByDominance", "languagesByAcquisition",
   "currentExposure", "readingPreference", "speakingPreference", "writingPreference",
-  "listeningPreference", "cultures", "yearsOfEducation", "academicEnglishPlacement",
-  "englishCourseLevel", "countryOfBirth", "ageAtImmigration", "immigrationCountry",
-  "immigrationYears", "educationLevel", "educationLevelOther", "otherImmigrationDetails",
+  "listeningPreference", "cultures",
   "hasVisionProblem", "hasHearingImpairment", "hasLanguageDisability", "hasLearningDisability",
   "hasAttentionDisorder", "disabilityExplanation", "languageProfiles",
-  "todayDate", "consentAcceptedAt", "questionnaireDurationMs", "nvlt"
+  "nvlt"
 ];
 
 const phases = [
@@ -28,7 +33,7 @@ const prefix = "Frances_";
 const common = ["session_id", "edit_mode_deployment", "automated_test", "study_slug", "version_id"];
 const metadata = ["status", "created_at", "updated_at", "completed_at", "version_number", "recall_prompt_order", "matching_trial_order"];
 
-export function makeTabs(sessions: Row[], responses: Row[][]): Tab[] {
+export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBundle[] = []): Tab[] {
   const flags = new Map<unknown, unknown[]>();
   const participants: unknown[][] = [[...common, ...metadata, ...questionnaire]];
   for (const session of sessions) {
@@ -48,6 +53,14 @@ export function makeTabs(sessions: Row[], responses: Row[][]): Tab[] {
     }
     tabs.push({ title: prefix + name, rows });
   });
+  const [wideHeader, ...wideRows] = bundlesToWideRows(bundles);
+  // Keep the identifying columns consistent across all eight Sheets tabs.
+  const duplicate = new Set(["session_id", "device_edit_mode_deployment", "device_automated_test", "session_study_slug", "session_version_id"]);
+  const indexes = wideHeader.flatMap((key, i) => duplicate.has(String(key)) ? [] : [i]);
+  tabs.push({ title: prefix + "Wide", rows: [
+    [...common, ...indexes.map(i => wideHeader[i])],
+    ...wideRows.map(row => [...(flags.get(row[0]) ?? []), ...indexes.map(i => row[i])])
+  ] });
   return tabs;
 }
 
@@ -70,12 +83,27 @@ async function loadTabs(sessionId?: string) {
       if (!data.length) throw new Error("Incomplete Supabase page");
     }
   }
-  const sessions = await read("sessions", ["id", "device", "study_slug", "version_id", "questionnaire", ...metadata].join(","), "id");
+  const sessions = await read("sessions", ["id", "device", "study_slug", "version_id", "completion_code", "questionnaire", ...metadata].join(","), "id");
   if (sessionId && (sessions.length !== 1 || !sessions[0].completed_at)) throw new Error("Missing completion");
   const responses = await Promise.all(phases.map(([, table, fields]) =>
-    read(table, "session_id," + fields.split(" ").join(","), fields.split(" ")[0])
+    read(table, "session_id," + (table === "comprehension_responses" ? "study_slug,version_id," : "") + fields.split(" ").join(","), fields.split(" ")[0])
   ));
-  return makeTabs(sessions, responses);
+  type BundleArgs = Parameters<typeof composeBundleFromRows>;
+  const grouped = responses.map(rows => {
+    const groups = new Map<unknown, Row[]>();
+    for (const row of rows) {
+      if (!groups.has(row.session_id)) groups.set(row.session_id, []);
+      groups.get(row.session_id)!.push(row);
+    }
+    return groups;
+  });
+  const bundles = sessions.map(session => {
+    const rows = grouped.map(group => group.get(session.id) ?? []);
+    return composeBundleFromRows(session as unknown as BundleArgs[0], session.questionnaire as BundleArgs[1],
+      rows[0] as unknown as BundleArgs[2], rows[1] as unknown as BundleArgs[3], rows[2] as unknown as BundleArgs[4],
+      rows[3] as unknown as BundleArgs[5], rows[4] as unknown as BundleArgs[6], rows[5] as unknown as BundleArgs[7]);
+  });
+  return makeTabs(sessions, responses, bundles);
 }
 
 // Explicit stringValue keeps even answers beginning with '=' literal.
@@ -106,12 +134,24 @@ export function refreshRequests(tab: Tab, grid: Grid) {
 
 // Column A identifies the participant. Column F is the response key (trial,
 // prompt or event ID). A participant has only one row on the first tab.
+export function alignSessionTab(tab: Tab, existingHeader: unknown[]): Tab {
+  if (!existingHeader.length) return tab;
+  const incoming = tab.rows[0].map(String);
+  const existing = existingHeader.map(String);
+  if (new Set(existing).size !== existing.length || existing.some(key => !key)) throw new Error("Invalid existing headers");
+  // Never move existing columns during a per-session update, even when the new
+  // participant has more responses or telemetry fields than previous rows.
+  const header = [...existing, ...incoming.filter(key => !existing.includes(key))];
+  const positions = new Map(incoming.map((key, i) => [key, i]));
+  return { title: tab.title, rows: [header, ...tab.rows.slice(1).map(row => header.map(key => row[positions.get(key) ?? -1]))] };
+}
+
 export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sessionId: string) {
   const requests: unknown[] = [];
   const { sheetId } = grid;
   const extra = tab.rows[0].length - grid.gridProperties.columnCount;
   if (extra > 0) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: extra } });
-  const key = (row: unknown[]) => tab.title === prefix + "Participants" ? sessionId : String(row[5]);
+  const key = (row: unknown[]) => [prefix + "Participants", prefix + "Wide"].includes(tab.title) ? sessionId : String(row[5]);
   const positions = new Map<string, number>();
   current.forEach((row, i) => {
     if (row[0] === sessionId) positions.set(key(row), i);
@@ -143,6 +183,39 @@ export async function syncCompletedSession(sessionId: string) {
   console.error("Completion export failed; run the protected Sheets refresh.");
 }
 
+const lockId = 2110222020;
+const lockKey = "frances_export_lock";
+
+// Sheets metadata IDs are unique. Serialize header migrations and session upserts
+// across serverless instances, not just within a single Node process.
+async function withExportLock<T>(auth: JWT, url: string, work: () => Promise<T>): Promise<T> {
+  const value = JSON.stringify({ token: randomUUID(), expires: Date.now() + 240_000 });
+  const batch = (requests: unknown[]) => auth.request({ url: url + ":batchUpdate", method: "POST", data: { requests }, timeout: 45000 });
+  const remove = (metadataValue: string) => batch([{ deleteDeveloperMetadata: { dataFilter: {
+    developerMetadataLookup: { metadataId: lockId, metadataKey: lockKey, metadataValue }
+  } } }]);
+  let acquired = false;
+  for (let attempt = 0; attempt < 5 && !acquired; attempt++) {
+    try {
+      await batch([{ createDeveloperMetadata: { developerMetadata: {
+        metadataId: lockId, metadataKey: lockKey, metadataValue: value, visibility: "PROJECT", location: { spreadsheet: true }
+      } } }]);
+      acquired = true;
+    } catch {
+      const existing = await auth.request<{ metadataKey: string; metadataValue: string }>({ url: `${url}/developerMetadata/${lockId}` }).catch(() => null);
+      if (existing?.data.metadataKey === lockKey) {
+        const lease = JSON.parse(existing.data.metadataValue);
+        if (existing.data.metadataValue === value) acquired = true;
+        else if (typeof lease.expires === "number" && lease.expires < Date.now()) await remove(existing.data.metadataValue);
+      }
+      if (!acquired) await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  if (!acquired) throw new Error("Spreadsheet export is busy");
+  try { return await work(); }
+  finally { await remove(value).catch(() => console.error("Sheets export lock release failed; expires automatically.")); }
+}
+
 export async function syncSheets(sessionId?: string) {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
@@ -157,7 +230,8 @@ export async function syncSheets(sessionId?: string) {
   const batch = (requests: unknown[]) => auth.request({
     url: url + ":batchUpdate", method: "POST", data: { requests }, timeout: 45000
   });
-  const tabs = await loadTabs(sessionId);
+  return withExportLock(auth, url, async () => {
+  let tabs = await loadTabs(sessionId);
   const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({
     url: url + "?fields=sheets(properties(sheetId,title,gridProperties))"
   });
@@ -165,15 +239,30 @@ export async function syncSheets(sessionId?: string) {
   const existing = tabs.filter(tab => grids.has(tab.title));
   const existingRows = new Map<string, unknown[][]>();
   if (existing.length) {
-    const ranges = existing.map(tab => "ranges=" + tab.title + (sessionId ? "!A:F" : "!A1:E1")).join("&");
+    const ranges = existing.flatMap(tab => sessionId ? ["ranges=" + tab.title + "!1:1", "ranges=" + tab.title + "!A:F"] : ["ranges=" + tab.title + "!A:F"]).join("&");
     const headers = await auth.request<{ valueRanges: { values?: string[][] }[] }>({
       url: url + "/values:batchGet?" + ranges
     });
-    if (headers.data.valueRanges.length !== existing.length ||
-      headers.data.valueRanges.some(r => JSON.stringify(r.values?.[0]?.slice(0, common.length)) !== JSON.stringify(common))) {
+    const stride = sessionId ? 2 : 1;
+    if (headers.data.valueRanges.length !== existing.length * stride ||
+      existing.some((_, i) => JSON.stringify(headers.data.valueRanges[i * stride].values?.[0]?.slice(0, common.length)) !== JSON.stringify(common))) {
       throw new Error("Unexpected spreadsheet headers");
     }
-    headers.data.valueRanges.forEach((range, i) => existingRows.set(existing[i].title, range.values ?? []));
+    existing.forEach((tab, i) => existingRows.set(tab.title, headers.data.valueRanges[i * stride + (sessionId ? 1 : 0)].values ?? []));
+    if (sessionId) {
+      const fullHeaders = new Map(existing.map((tab, i) => [tab.title, headers.data.valueRanges[i * stride].values?.[0] ?? []]));
+      tabs = tabs.map(tab => alignSessionTab(tab, fullHeaders.get(tab.title) ?? []));
+    } else {
+      // Full refresh replaces only reserved tabs. Fail closed if a non-bot row in
+      // Sheets is missing from the authoritative database snapshot.
+      for (const tab of existing) {
+        const key = (row: unknown[]) => [prefix + "Participants", prefix + "Wide"].includes(tab.title) ? String(row[0]) : `${row[0]}:${row[5]}`;
+        const keys = new Set(tab.rows.slice(1).map(key));
+        const stale = (existingRows.get(tab.title) ?? []).slice(1).some(row => row[0] &&
+          String(row[2]).toLowerCase() !== "true" && !keys.has(key(row)));
+        if (stale) throw new Error("Non-bot spreadsheet rows are missing from Supabase; refusing refresh");
+      }
+    }
   }
   const ids = new Set(data.sheets.map(s => s.properties.sheetId));
   let nextId = 1;
@@ -208,7 +297,8 @@ export async function syncSheets(sessionId?: string) {
     )) throw new Error("Sheets readback mismatch: " + tab.title);
   }
   console.info("Sheets readback verified", {
-    questionnaires: tabs[0].rows.slice(1).filter(row => row[common.length + metadata.length]).length
+    questionnaires: tabs[0].rows.slice(1).filter(row => row[tabs[0].rows[0].indexOf("submittedAt")]).length
   });
   return Object.fromEntries(tabs.map(tab => [tab.title, tab.rows.length - 1]));
+  });
 }

@@ -857,7 +857,7 @@ function mapTelemetryRow(row: TelemetryRow): ClientEvent {
   };
 }
 
-function composeBundleFromRows(
+export function composeBundleFromRows(
   sessionRow: SessionRow,
   questionnaire: ParticipantQuestionnaire | null,
   comprehensionRows: ComprehensionRow[],

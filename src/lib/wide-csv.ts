@@ -44,7 +44,7 @@ function indexes(expected: number[], actual: number[]) {
   return [...new Set([...expected, ...actual])].sort((a, b) => a - b);
 }
 
-export function bundlesToWideCsv(bundles: SessionBundle[]) {
+export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
   const study = getStudyOrThrow("frances-2020");
   const learnIds = indexes(study.versions.flatMap(v => v.learningTrials.map(t => t.trialIndex)), bundles.flatMap(b => b.comprehension.map(r => r.trialIndex)));
   const recallIds = indexes(study.recallPrompts.map(p => p.promptIndex), bundles.flatMap(b => [...b.recall, ...b.recognition].map(r => r.promptIndex)));
@@ -74,8 +74,8 @@ export function bundlesToWideCsv(bundles: SessionBundle[]) {
     fields(row, "questionnaire", q, questionnaireFields);
     for (const key of rankFields) for (const i of range(rankedCount)) row.set(`questionnaire_${snake(key)}_${slot(i)}`, q?.[key]?.[i - 1]);
     for (const key of percentageFields) for (const i of range(percentageCount)) fields(row, `questionnaire_${snake(key)}_${slot(i)}`, q?.[key]?.[i - 1], ["language", "percentage"]);
-    for (const i of range(cultureCount)) fields(row, `questionnaire_culture_${slot(i)}`, q?.cultures[i - 1], ["culture", "identificationLevel"]);
-    for (const i of range(profileCount)) fields(row, `questionnaire_language_${slot(i)}`, q?.languageProfiles[i - 1], profileFields);
+    for (const i of range(cultureCount)) fields(row, `questionnaire_culture_${slot(i)}`, q?.cultures?.[i - 1], ["culture", "identificationLevel"]);
+    for (const i of range(profileCount)) fields(row, `questionnaire_language_${slot(i)}`, q?.languageProfiles?.[i - 1], profileFields);
     fields(row, "nvlt", q?.nvlt, ["version", "submittedAt", "nextQuestionIndex"]);
     const savedNvlt = new Map(q?.nvlt?.questions.map(item => [`${item.level}_${slot(item.order)}`, item]));
     for (const [key, count] of nvltItems) {
@@ -121,8 +121,12 @@ export function bundlesToWideCsv(bundles: SessionBundle[]) {
   }
 
   const columns = [...makeRow().keys()];
-  return [columns.map(escapeCsv).join(","), ...bundles.map(bundle => {
+  return [columns, ...bundles.map(bundle => {
     const row = makeRow(bundle);
-    return columns.map(key => escapeCsv(row.get(key))).join(",");
-  })].join("\n");
+    return columns.map(key => row.get(key));
+  })];
+}
+
+export function bundlesToWideCsv(bundles: SessionBundle[]) {
+  return bundlesToWideRows(bundles).map(row => row.map(escapeCsv).join(",")).join("\n");
 }
