@@ -349,7 +349,6 @@ function normaliseQuestionnaire(input?: ParticipantQuestionnaireInput | null): P
   const questionnaire: ParticipantQuestionnaire = {
     lastName: normaliseText(input.lastName),
     firstName: normaliseText(input.firstName),
-    email: normaliseText(input.email),
     todayDate: normaliseText(input.todayDate),
     consentAcceptedAt: input.consentAcceptedAt && Number.isFinite(Date.parse(input.consentAcceptedAt))
       ? new Date(input.consentAcceptedAt).toISOString() : undefined,
@@ -388,7 +387,6 @@ function normaliseQuestionnaire(input?: ParticipantQuestionnaireInput | null): P
 
   const hasContent = Boolean(
     questionnaire.lastName ||
-      questionnaire.email ||
       questionnaire.firstName ||
       questionnaire.todayDate ||
     questionnaire.age !== null ||

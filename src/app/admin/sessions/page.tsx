@@ -28,7 +28,6 @@ export default async function AdminSessionsPage() {
 
           <AdminSessionsTable rows={bundles.map(bundle => ({
             id: bundle.session.id,
-            email: bundle.questionnaire?.email ?? "",
             status: bundle.session.status,
             version: bundle.session.versionNumber,
             learning: bundle.comprehension.length,

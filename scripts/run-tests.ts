@@ -402,8 +402,9 @@ async function main() {
     assert.ok(bundle?.questionnaire);
     assert.equal(bundle?.questionnaire?.age, 29);
     assert.equal(bundle?.questionnaire?.firstName, "נועה");
-    assert.equal(bundle?.questionnaire?.email, "test@example.invalid");
-    assert.match(bundlesToCsv(listSessionBundles()), /נועה,כהן,test@example\.invalid/);
+    assert.equal(bundle?.questionnaire?.email, undefined);
+    assert.match(bundlesToCsv(listSessionBundles()), /נועה,כהן,/);
+    assert.doesNotMatch(bundlesToCsv(listSessionBundles()).split("\n")[0], /(?:^|,)email(?:,|$)/);
     assert.equal(bundle?.questionnaire?.gender, "female");
     assert.deepEqual(bundle?.questionnaire?.languagesByDominance.slice(0, 2), ["עברית", "אנגלית"]);
     assert.equal(bundle?.questionnaire?.currentExposure[0]?.percentage, "70%");

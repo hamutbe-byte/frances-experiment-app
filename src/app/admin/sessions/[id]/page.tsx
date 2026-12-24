@@ -105,10 +105,10 @@ export default async function AdminSessionDetailPage({ params }: Props) {
           <span className="eyebrow">Admin</span>
           <h1>Session Detail</h1>
           <p>{bundle.session.id}</p>
-          {bundle.questionnaire?.email && process.env.VERCEL && (() => {
+          {bundle.questionnaire && process.env.VERCEL && (() => {
             const expires = Date.now() + 7 * 86400000;
             const link = `https://frances-experiment-app.vercel.app/api/resume?${new URLSearchParams({ id, expires: String(expires), token: resumeToken(id, expires) })}`;
-            return <label>Recovery link (valid 7 days) for {bundle.questionnaire.email}<input readOnly value={link} className="text-input" /></label>;
+            return <label>Recovery link (valid 7 days)<input readOnly value={link} className="text-input" /></label>;
           })()}
         </section>
 
@@ -149,7 +149,6 @@ export default async function AdminSessionDetailPage({ params }: Props) {
                   <span className="meta-label">Participant</span>
                   <span className="meta-value">
                     {[bundle.questionnaire.firstName, bundle.questionnaire.lastName].filter(Boolean).join(" ") || "—"}
-                    {bundle.questionnaire.email && <span dir="ltr"> ({bundle.questionnaire.email})</span>}
                   </span>
                 </div>
                 <div className="meta-card">

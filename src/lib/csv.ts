@@ -42,7 +42,7 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
       "participant_mother_tongue_exposure_age",
       "edit_mode_deployment",
       "automated_test",
-      "first_name", "last_name", "email", "years_of_education", "consent_accepted_at", "questionnaire_duration_ms"
+      "first_name", "last_name", "years_of_education", "consent_accepted_at", "questionnaire_duration_ms"
     ].join(",")
   ];
 
@@ -82,7 +82,6 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
         bundle.session.device.automatedTest,
         bundle.questionnaire?.firstName,
         bundle.questionnaire?.lastName,
-        bundle.questionnaire?.email,
         bundle.questionnaire?.yearsOfEducation,
         bundle.questionnaire?.consentAcceptedAt,
         bundle.questionnaire?.questionnaireDurationMs

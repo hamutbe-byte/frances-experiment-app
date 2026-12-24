@@ -63,7 +63,6 @@ interface LanguageProfileFormState {
 interface QuestionnaireFormState {
   lastName: string;
   firstName: string;
-  email: string;
   todayDate: string;
   age: string;
   gender: string;
@@ -249,7 +248,6 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
   const [form, setForm] = useState<QuestionnaireFormState>({
     lastName: "",
     firstName: "",
-    email: "",
     todayDate: getTodayDateValue(),
     age: "",
     gender: "",
@@ -284,7 +282,10 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
   useEffect(() => {
     try {
       const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
-      if (draft) setForm(current => ({ ...current, ...draft }));
+      if (draft) {
+        delete draft.email;
+        setForm(current => ({ ...current, ...draft }));
+      }
     } catch { /* Ignore invalid drafts. */ }
     setDraftLoaded(true);
   }, [draftKey]);
@@ -431,7 +432,6 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
   }
 
   function validateForm() {
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return "נא להזין כתובת דוא״ל תקינה";
     if ((form.countryOfBirth.trim() && !birthCountry) || !otherCountry) return "נא לבחור מדינה מהרשימה";
     const groups: Array<[PercentageField, string]> = [
       ["currentExposure", "חשיפה נוכחית"],
@@ -455,7 +455,6 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     return {
       lastName: form.lastName.trim(),
       firstName: form.firstName.trim(),
-      email: form.email.trim(),
       todayDate: form.todayDate.trim(),
       consentAcceptedAt,
       questionnaireDurationMs: Math.round(performance.now() - openedAt),
@@ -582,13 +581,6 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
               {questionnaireText.participant.lastName}
             </EditableQuestionnaireText>
             <input className="text-input" type="text" value={form.lastName} onChange={(event) => updateField("lastName", event.target.value)} />
-          </label>
-
-          <label className="form-field">
-            <EditableQuestionnaireText contentKey="questionnaireText.participant.email">
-              {questionnaireText.participant.email}
-            </EditableQuestionnaireText>
-            <input className="text-input" type="email" dir="ltr" autoComplete="email" value={form.email} onChange={event => updateField("email", event.target.value)} />
           </label>
 
               <label className="form-field">

@@ -139,6 +139,7 @@ export interface ParticipantLanguageProfileInput {
 }
 
 export interface ParticipantQuestionnaireInput {
+  /** Legacy field accepted for compatibility; no longer collected or persisted. */
   email?: string;
   consentAcceptedAt?: string;
   questionnaireDurationMs?: number;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { chromium, expect, type Locator, type Page } from "@playwright/test";
+import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
 import { getCorsiTrial, getExpectedCorsiResponse } from "@/lib/corsi";
@@ -55,6 +55,48 @@ const debug = process.env.PARTICIPANT_DEBUG === "true";
 const checkTelemetry = process.env.PARTICIPANT_CHECK_TELEMETRY === "true";
 const checkNvlt = process.env.PARTICIPANT_CHECK_NVLT === "true";
 const checkResume = process.env.PARTICIPANT_CHECK_RESUME === "true";
+const checkAdminRecovery = process.env.PARTICIPANT_CHECK_ADMIN_RECOVERY === "true";
+const recoveryBrowsers: Browser[] = [];
+let recoveryCreationRequests = 0;
+
+async function recoverInNewBrowser(page: Page, sessionId: string) {
+  const before = await waitForSessionBundle(sessionId, { comprehension: 15 });
+  const password = process.env.ADMIN_PASSWORD;
+  assert.ok(password, "Configure ADMIN_PASSWORD locally before running the recovery test");
+  const adminBrowser = await chromium.launch({ headless });
+  let recoveryUrl: string;
+  try {
+    const admin = await adminBrowser.newContext({ httpCredentials: { username: "admin", password } });
+    const detail = await admin.newPage();
+    const response = await detail.goto(appUrl(`/admin/sessions/${sessionId}`));
+    assert.equal(response?.status(), 200, "Admin login failed");
+    recoveryUrl = await detail.locator('input[readonly][value*="/api/resume?"]').inputValue();
+    assert.equal(new URL(recoveryUrl).searchParams.get("id"), sessionId);
+  } finally { await adminBrowser.close(); }
+  await page.context().close();
+  const browser = await chromium.launch({ headless });
+  recoveryBrowsers.push(browser);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "he-IL", timezoneId: "Asia/Jerusalem" });
+  await context.route(appUrl("/api/session"), async route => {
+    if (route.request().method() === "POST") {
+      recoveryCreationRequests++;
+      await route.continue({ headers: { ...route.request().headers(), "x-frances-automated-test": "participant-bot" } });
+    } else await route.continue();
+  });
+  participantRequest = context.request;
+  const next = await context.newPage();
+  next.setDefaultTimeout(timeoutMs);
+  assert.equal((await context.request.get(appUrl(`/api/session/${sessionId}`))).status(), 404);
+  await next.goto(recoveryUrl, { waitUntil: "domcontentloaded" }).catch(() => { throw new Error("Recovery link navigation failed"); });
+  await next.waitForURL(url => url.pathname.endsWith("/learn/16") && url.searchParams.get("session") === sessionId);
+  const after = await waitForSessionBundle(sessionId, { comprehension: 15 });
+  assert.deepEqual(after.questionnaire, before.questionnaire);
+  assert.deepEqual(after.comprehension, before.comprehension);
+  assert.deepEqual(after.session.recallPromptOrder, before.session.recallPromptOrder);
+  assert.deepEqual(after.session.matchingTrialOrder, before.session.matchingTrialOrder);
+  log("Admin-generated recovery link restored lesson 16 in a new browser process; all 15 saved responses unchanged.");
+  return next;
+}
 
 async function reopen(page: Page, stage: string, id?: string) {
   const context = page.context();
@@ -196,12 +238,12 @@ async function fillQuestionnaire(page: Page) {
   const personal = page.locator("section.form-section").first();
   await personal.locator('input[type="text"]').first().fill("נועה");
   await personal.locator('input[type="text"]').nth(1).fill("כהן");
-  await personal.locator('input[type="email"]').fill("study-bot@example.invalid");
+  await expect(personal.locator('input[type="email"]')).toHaveCount(0);
   await personal.locator('input[type="number"]').fill("29");
   await personal.locator('input[name="gender"]').nth(1).check();
   if (checkResume) {
     page = await reopen(page, "questionnaire");
-    await expect(page.locator('input[type="email"]').first()).toHaveValue("study-bot@example.invalid");
+    await expect(page.locator('section.form-section').first().locator('input[type="text"]').first()).toHaveValue("נועה");
   }
 
   const sections = page.locator("section.form-section");
@@ -314,6 +356,7 @@ async function completeLearning(page: Page, sessionId: string) {
       });
     }
     if (checkResume && trial.trialIndex === 2) page = await reopen(page, "/learn/3", sessionId);
+    if (checkAdminRecovery && trial.trialIndex === 15) page = await recoverInNewBrowser(page, sessionId);
   }
 
   await waitForSessionBundle(sessionId, { comprehension: version.learningTrials.length, status: "distractor" });
@@ -510,6 +553,10 @@ async function verifyExtraction(sessionId: string) {
 }
 
 async function main() {
+  if (checkAdminRecovery) {
+    assert.ok(process.env.ADMIN_PASSWORD, "Set ADMIN_PASSWORD in the local environment (do not share it in chat)");
+    assert.ok(supabase, "Supabase configuration is required for admin recovery verification");
+  }
   const verifyId = process.env.PARTICIPANT_VERIFY_SESSION_ID;
   if (verifyId) {
     assert.ok(supabase, "Supabase settings are required for verification.");
@@ -623,12 +670,17 @@ async function main() {
       status: "complete"
     });
     assert.equal(finalBundle.session.status, "complete");
+    if (checkAdminRecovery) {
+      assert.equal(recoveryCreationRequests, 0, "Recovery attempted to create a new session");
+      log("No new session creation requests after admin recovery.");
+    }
 
     await verifyDatabase(sessionId);
     await verifyExtraction(sessionId);
 
     log("Participant bot completed successfully.");
   } finally {
+    for (const recovered of recoveryBrowsers) await recovered.close();
     await context.close();
     await browser.close();
   }
