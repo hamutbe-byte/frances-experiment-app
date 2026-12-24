@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { requireAdmin } from "@/lib/admin-page";
 import { listSessionBundles } from "@/lib/store";
+import { AdminSessionsTable } from "@/components/admin-sessions-table";
 
 export const dynamic = "force-dynamic";
 
@@ -25,38 +26,18 @@ export default async function AdminSessionsPage() {
             </Link>
           </div>
 
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Session</th>
-                <th>Status</th>
-                <th>Version</th>
-                <th>Learning</th>
-                <th>Distractor</th>
-                <th>Recall</th>
-                <th>Recognition</th>
-                <th>Matching</th>
-                <th>Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bundles.map((bundle) => (
-                <tr key={bundle.session.id}>
-                  <td>
-                    <Link href={`/admin/sessions/${bundle.session.id}`}>{bundle.session.id}</Link>
-                  </td>
-                  <td>{bundle.session.status}</td>
-                  <td>{bundle.session.versionNumber}</td>
-                  <td>{bundle.comprehension.length}</td>
-                  <td>{bundle.distractor.length}</td>
-                  <td>{bundle.recall.length}</td>
-                  <td>{bundle.recognition.length}</td>
-                  <td>{bundle.matching.length}</td>
-                  <td>{bundle.session.createdAt}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <AdminSessionsTable rows={bundles.map(bundle => ({
+            id: bundle.session.id,
+            email: bundle.questionnaire?.email ?? "",
+            status: bundle.session.status,
+            version: bundle.session.versionNumber,
+            learning: bundle.comprehension.length,
+            distractor: bundle.distractor.length,
+            recall: bundle.recall.length,
+            recognition: bundle.recognition.length,
+            matching: bundle.matching.length,
+            created: bundle.session.createdAt
+          }))} />
         </section>
       </div>
     </main>

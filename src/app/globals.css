@@ -522,6 +522,21 @@ select {
   font-size: var(--font-size-admin-table);
 }
 
+.admin-session-search {
+  display: grid;
+  gap: 8px;
+  max-width: 440px;
+}
+
+.admin-session-search label {
+  font-weight: 700;
+}
+
+.admin-session-search [role="status"] {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .admin-table th,
 .admin-table td {
   padding: 13px 12px;
