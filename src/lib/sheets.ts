@@ -169,6 +169,47 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
   return requests;
 }
 
+export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], canonicalHeader: unknown[], existingHeader: unknown[]) {
+  const { sheetId } = grid;
+  const requests: unknown[] = [];
+  const header = tab.rows[0];
+  const extra = header.length - grid.gridProperties.columnCount;
+  if (extra > 0) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: extra } });
+  requests.push({ updateCells: { start: { sheetId, rowIndex: 0, columnIndex: 0 }, fields: "userEnteredValue", rows: [{ values: header.map(cell) }] } });
+  const positions = new Map<unknown, number>();
+  current.slice(1).forEach((row, i) => {
+    if (!row[0]) return;
+    if (positions.has(row[0])) throw new Error("Duplicate session rows in spreadsheet; refusing migration");
+    positions.set(row[0], i + 1);
+  });
+  const personal = new Set(["firstName", "lastName", "dateOfBirth", "usaImmigrationDate"]);
+  const columns = header.flatMap((name, i) => canonicalHeader.includes(name) &&
+    (tab.title === prefix + "Wide" || personal.has(String(name)) || !existingHeader.includes(name)) ? [i] : []);
+  const groups: number[][] = [];
+  for (const index of columns) {
+    const previous = groups.at(-1);
+    if (previous && previous.at(-1) === index - 1) previous.push(index);
+    else groups.push([index]);
+  }
+  const append: { values: ReturnType<typeof cell>[] }[] = [];
+  const verify = new Map<unknown, number[]>();
+  for (const row of tab.rows.slice(1)) {
+    const rowIndex = positions.get(row[0]);
+    if (rowIndex === undefined) {
+      append.push({ values: row.map(cell) });
+      verify.set(row[0], header.flatMap((name, i) => canonicalHeader.includes(name) ? [i] : []));
+    } else {
+      verify.set(row[0], columns);
+      for (const group of groups) requests.push({ updateCells: {
+        start: { sheetId, rowIndex, columnIndex: group[0] }, fields: "userEnteredValue",
+        rows: [{ values: group.map(i => cell(row[i])) }]
+      } });
+    }
+  }
+  if (append.length) requests.push({ appendCells: { sheetId, rows: append, fields: "userEnteredValue" } });
+  return { requests, verify };
+}
+
 export async function syncCompletedSession(sessionId: string) {
   for (const delay of [0, 1500, 5000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -216,7 +257,7 @@ async function withExportLock<T>(auth: JWT, url: string, work: () => Promise<T>)
   finally { await remove(value).catch(() => console.error("Sheets export lock release failed; expires automatically.")); }
 }
 
-export async function syncSheets(sessionId?: string) {
+export async function syncSheets(sessionId?: string, backfill = false) {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   if (!id || !/^[\w-]+$/.test(id) || !credentials.client_email || !credentials.private_key) {
@@ -231,26 +272,31 @@ export async function syncSheets(sessionId?: string) {
     url: url + ":batchUpdate", method: "POST", data: { requests }, timeout: 45000
   });
   return withExportLock(auth, url, async () => {
+  if (sessionId && backfill) throw new Error("Invalid export mode");
   let tabs = await loadTabs(sessionId);
+  if (backfill) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide"].includes(tab.title));
+  const canonicalHeaders = new Map(tabs.map(tab => [tab.title, tab.rows[0]]));
+  const incremental = Boolean(sessionId || backfill);
   const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({
     url: url + "?fields=sheets(properties(sheetId,title,gridProperties))"
   });
   const grids = new Map(data.sheets.map(s => [s.properties.title, s.properties]));
   const existing = tabs.filter(tab => grids.has(tab.title));
   const existingRows = new Map<string, unknown[][]>();
+  const fullHeaders = new Map<string, unknown[]>();
   if (existing.length) {
-    const ranges = existing.flatMap(tab => sessionId ? ["ranges=" + tab.title + "!1:1", "ranges=" + tab.title + "!A:F"] : ["ranges=" + tab.title + "!A:F"]).join("&");
+    const ranges = existing.flatMap(tab => incremental ? ["ranges=" + tab.title + "!1:1", "ranges=" + tab.title + "!A:F"] : ["ranges=" + tab.title + "!A:F"]).join("&");
     const headers = await auth.request<{ valueRanges: { values?: string[][] }[] }>({
       url: url + "/values:batchGet?" + ranges
     });
-    const stride = sessionId ? 2 : 1;
+    const stride = incremental ? 2 : 1;
     if (headers.data.valueRanges.length !== existing.length * stride ||
       existing.some((_, i) => JSON.stringify(headers.data.valueRanges[i * stride].values?.[0]?.slice(0, common.length)) !== JSON.stringify(common))) {
       throw new Error("Unexpected spreadsheet headers");
     }
-    existing.forEach((tab, i) => existingRows.set(tab.title, headers.data.valueRanges[i * stride + (sessionId ? 1 : 0)].values ?? []));
-    if (sessionId) {
-      const fullHeaders = new Map(existing.map((tab, i) => [tab.title, headers.data.valueRanges[i * stride].values?.[0] ?? []]));
+    existing.forEach((tab, i) => existingRows.set(tab.title, headers.data.valueRanges[i * stride + (incremental ? 1 : 0)].values ?? []));
+    if (incremental) {
+      existing.forEach((tab, i) => fullHeaders.set(tab.title, headers.data.valueRanges[i * stride].values?.[0] ?? []));
       tabs = tabs.map(tab => alignSessionTab(tab, fullHeaders.get(tab.title) ?? []));
     } else {
       // Full refresh replaces only reserved tabs. Fail closed if a non-bot row in
@@ -267,6 +313,7 @@ export async function syncSheets(sessionId?: string) {
   const ids = new Set(data.sheets.map(s => s.properties.sheetId));
   let nextId = 1;
   const requests: unknown[] = [];
+  const backfillVerification = new Map<string, Map<unknown, number[]>>();
   for (const tab of tabs) {
     let grid = grids.get(tab.title);
     if (!grid) {
@@ -276,7 +323,11 @@ export async function syncSheets(sessionId?: string) {
       } };
       requests.push({ addSheet: { properties: grid } });
     }
-    requests.push(...(sessionId
+    if (backfill) {
+      const result = backfillRequests(tab, grid, existingRows.get(tab.title) ?? [], canonicalHeaders.get(tab.title)!, fullHeaders.get(tab.title) ?? []);
+      requests.push(...result.requests);
+      backfillVerification.set(tab.title, result.verify);
+    } else requests.push(...(sessionId
       ? sessionRequests(tab, grid, existingRows.get(tab.title) ?? [], sessionId)
       : refreshRequests(tab, grid)));
   }
@@ -286,6 +337,16 @@ export async function syncSheets(sessionId?: string) {
     url: url + "/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&" + ranges
   });
   for (const [i, tab] of tabs.entries()) {
+    if (backfill) {
+      const actual = readback.data.valueRanges[i]?.values ?? [];
+      const byId = new Map(actual.slice(1).map(row => [row[0], row]));
+      const same = (value: unknown, actual: unknown) => (value != null && typeof value === "object" ? JSON.stringify(value) : value ?? "") === (actual ?? "");
+      if (tab.rows[0].some((v, col) => !same(v, actual[0]?.[col])) || tab.rows.slice(1).some(row => {
+        const saved = byId.get(row[0]);
+        return !saved || backfillVerification.get(tab.title)?.get(row[0])?.some(col => !same(row[col], saved[col]));
+      })) throw new Error("Sheets backfill readback mismatch: " + tab.title);
+      continue;
+    }
     const actual = readback.data.valueRanges[i]?.values?.filter((row, index) =>
       !sessionId || index === 0 || row[0] === sessionId);
     // Sheets omits trailing empty cells. Compare false and zero without coercion.

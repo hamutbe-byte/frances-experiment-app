@@ -7,10 +7,10 @@ export const maxDuration = 60;
 export async function POST(request: Request) {
   if (!await adminAccess(request.headers.get("authorization"))) return challenge();
   const payload = await request.json().catch(() => null);
-  if (payload?.confirm !== "refresh-from-supabase") return new Response("Explicit refresh confirmation required", { status: 400 });
+  if (payload?.confirm !== "backfill-participant-columns") return new Response("Explicit backfill confirmation required", { status: 400 });
   try {
-    const counts = await syncSheets();
-    console.info("Admin Sheets refresh verified", counts);
+    const counts = await syncSheets(undefined, true);
+    console.info("Admin Sheets participant backfill verified", counts);
     return Response.json(counts, { headers: { "Cache-Control": "no-store" } });
   } catch {
     console.error("Admin Sheets refresh failed; check credentials or stale non-bot rows.");

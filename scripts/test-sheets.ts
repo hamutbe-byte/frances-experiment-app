@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { alignSessionTab, makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
+import { alignSessionTab, backfillRequests, makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 
 async function test() {
@@ -23,6 +23,11 @@ async function test() {
   const wideRequests = sessionRequests(aligned, { sheetId: 7, title: "Frances_Wide", gridProperties: { rowCount: 3, columnCount: 4 } }, [aligned.rows[0], ["test", "other"]], "test") as Record<string, any>[];
   assert.equal(wideRequests[1].updateCells.start.rowIndex, 1);
   assert.ok(!wideRequests.some(r => r.appendCells));
+  const migrated = backfillRequests({ title: "Frances_Participants", rows: [["session_id", "age", "firstName"], ["test", 99, "New"]] },
+    { sheetId: 7, title: "Frances_Participants", gridProperties: { rowCount: 4, columnCount: 3 } },
+    [["session_id", "age"], ["test", 20], ["retained", 30]], ["session_id", "age", "firstName"], ["session_id", "age"]);
+  assert.deepEqual(migrated.verify.get("test"), [2]);
+  assert.ok(!migrated.requests.some((request: any) => request.deleteDimension || request.updateCells?.range));
   const secret = "x".repeat(40);
   process.env.CRON_SECRET = secret;
   process.env.SUPABASE_URL = "https://example.invalid";
@@ -91,7 +96,11 @@ async function test() {
             cells.set(grid.title, updateCells.rows);
           } else {
             const rows = cells.get(grid.title) ?? [];
-            rows[updateCells.start.rowIndex] = updateCells.rows[0];
+            const index = updateCells.start.rowIndex;
+            const previous = rows[index]?.values ?? [];
+            const next = [...previous];
+            updateCells.rows[0].values.forEach((value: unknown, i: number) => { next[updateCells.start.columnIndex + i] = value; });
+            rows[index] = { values: next };
             cells.set(grid.title, rows);
           }
         }
@@ -124,6 +133,16 @@ async function test() {
   await Promise.all([syncSheets("test"), syncSheets("test")]);
   assert.equal(cells.get("Frances_Wide").length, 2);
   assert.equal(cells.get("Frances_Participants").length, 2);
+  const oldParticipant = cells.get("Frances_Participants");
+  const ageColumn = values("Frances_Participants")[0].indexOf("age");
+  oldParticipant[1].values[ageColumn].userEnteredValue.numberValue = 99;
+  oldParticipant.push({ values: [{ userEnteredValue: { stringValue: "retain-me" } }] });
+  const oldRecall = JSON.stringify(cells.get("Frances_Recall"));
+  await syncSheets(undefined, true);
+  assert.equal(values("Frances_Participants")[1][ageColumn], 99);
+  assert.equal(values("Frances_Participants")[2][0], "retain-me");
+  assert.equal(JSON.stringify(cells.get("Frances_Recall")), oldRecall);
+  oldParticipant.pop();
   mismatch = true;
   await assert.rejects(syncSheets(), /readback mismatch/);
   mismatch = false;
