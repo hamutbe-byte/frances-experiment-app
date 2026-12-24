@@ -24,6 +24,9 @@ export default async function AdminSessionsPage() {
             <Link className="button button-secondary" href="/admin/studies">
               Back to overview
             </Link>
+            <Link className="button button-secondary" href="/admin/export?format=csv&type=wide">
+              Wide CSV (one row per session)
+            </Link>
           </div>
 
           <AdminSessionsTable rows={bundles.map(bundle => ({

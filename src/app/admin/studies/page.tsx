@@ -35,6 +35,9 @@ export default async function AdminStudiesPage() {
             <Link className="button button-secondary" href="/admin/export?format=csv&type=responses">
               Responses CSV
             </Link>
+            <Link className="button button-secondary" href="/admin/export?format=csv&type=wide">
+              Wide CSV (one row per session)
+            </Link>
             <Link className="button button-secondary" href="/admin/export?format=json">
               JSON export
             </Link>

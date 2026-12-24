@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { read, utils } from "xlsx";
 
 import { POST as createSessionPost } from "@/app/api/session/route";
 import { DELETE as adminContentDelete, GET as adminContentGet, POST as adminContentPost } from "@/app/api/admin/content/route";
@@ -28,6 +29,7 @@ import { readContentStyleOverrides } from "@/lib/content-style-store";
 import { getResolvedUiSnapshot } from "@/lib/ui-config-server";
 import { readUiOverrides } from "@/lib/ui-store";
 import { bundlesToCsv, bundlesToResponsesCsv } from "@/lib/csv";
+import { bundlesToWideCsv } from "@/lib/wide-csv";
 import {
   __resetStoreForTests,
   createSession,
@@ -728,6 +730,46 @@ async function main() {
     assert.match(csv, /PICTURE_229/);
   });
 
+  await run("wide CSV has one row per session, separate questionnaire fields and sparse response columns", () => {
+    setIsolatedStoreDir("wide-csv");
+    const first = createSession({ studySlug: "frances-2020", device: sampleDevice(), questionnaire: sampleQuestionnaire() });
+    const second = createSession({ studySlug: "frances-2020", device: sampleDevice() });
+    saveComprehensionResponse(first.session.id, { trialIndex: 2, answer: "no", responseTimeMs: 765 });
+    saveRecallResponse(first.session.id, { promptIndex: 1, text: "answer, with\nnewline", firstKeystrokeLatencyMs: 0, totalResponseTimeMs: 1000, editCount: 2, pasted: false, pasteCount: 0 });
+    const bundle = getSessionBundle(first.session.id)!;
+    assert.ok(bundle.questionnaire);
+    bundle.questionnaire.nvlt = { version: "B", submittedAt: "2026-01-01", questions: [{ level: "1000", order: 1, durationMs: 700, selections: [1, null, 3] }] };
+    bundle.telemetry.push({ sessionId: first.session.id, stage: "learning", eventType: "resize", createdAt: "2026-01-01", payload: { width: 1280, height: 800 } });
+    const csv = bundlesToWideCsv([bundle, getSessionBundle(second.session.id)!]);
+    const workbook = read(csv, { type: "string", raw: true });
+    const rows = utils.sheet_to_json<string[]>(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: "", raw: true });
+    const [header, a, b] = rows;
+    assert.equal(rows.length, 3);
+    assert.equal(new Set(header).size, header.length);
+    assert.equal(a.length, header.length);
+    assert.equal(b.length, header.length);
+    const value = (row: string[], key: string) => { assert.ok(header.includes(key), key); return row[header.indexOf(key)]; };
+    assert.equal(value(a, "session_id"), first.session.id);
+    assert.equal(value(b, "session_id"), second.session.id);
+    assert.equal(value(a, "questionnaire_first_name"), "נועה");
+    assert.equal(value(a, "questionnaire_current_exposure_01_language"), "עברית");
+    assert.equal(value(a, "questionnaire_current_exposure_01_percentage"), "70%");
+    assert.ok(value(a, "questionnaire_language_01_language"));
+    assert.equal(value(b, "questionnaire_language_04_language"), "");
+    assert.equal(value(a, "learn_01_answer"), "");
+    assert.equal(value(a, "learn_02_answer"), "no");
+    assert.equal(String(value(a, "learn_02_response_time_ms")), "765");
+    assert.equal(value(a, "recall_01_text"), "answer, with\nnewline");
+    assert.equal(String(value(a, "recall_01_paste_count")), "0");
+    assert.equal(String(value(a, "nvlt_1000_01_selection_01")), "1");
+    assert.equal(value(a, "nvlt_1000_01_selection_02"), "");
+    assert.equal(String(value(a, "telemetry_learning_resize_count")), "1");
+    assert.equal(String(value(a, "telemetry_event_01_payload_width")), "1280");
+    assert.ok(!header.some(key => key.includes("email")));
+    assert.equal(value(b, "learn_02_answer"), "");
+    assert.ok(bundlesToWideCsv([]).startsWith("session_id,"));
+  });
+
   await run("dev toolbar is styled as a left-side navigation rail", () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), "src", "app", "globals.css"), "utf8");
     const toolbarRule = /\.dev-toolbar\s*\{(?<body>[^}]+)\}/.exec(css);
@@ -1058,6 +1100,10 @@ async function main() {
     assert.equal(csvResponse.status, 200);
     assert.match(csvResponse.headers.get("Content-Type") ?? "", /text\/csv/);
     assert.match(await csvResponse.text(), /session_id,version_id,phase/);
+    const wideResponse = await adminExportGet(new Request("http://localhost:3000/admin/export?format=csv&type=wide"));
+    assert.equal(wideResponse.status, 200);
+    assert.match(wideResponse.headers.get("Content-Disposition") ?? "", /frances-wide\.csv/);
+    assert.match(await wideResponse.text(), /questionnaire_language_04_language/);
   });
 
   await run("admin list pages are dynamic so session counts stay fresh", () => {

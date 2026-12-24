@@ -1,10 +1,10 @@
 import type { SessionBundle } from "@/lib/types";
 
-function escapeCsv(value: string | number | boolean | null | undefined) {
+export function escapeCsv(value: string | number | boolean | null | undefined) {
   const normalised = value ?? "";
   const text = typeof normalised === "string" && /^\s*[=+@-]/.test(normalised)
     ? "'" + normalised : String(normalised);
-  if (text.includes(",") || text.includes("\"") || text.includes("\n")) {
+  if (text.includes(",") || text.includes("\"") || text.includes("\n") || text.includes("\r")) {
     return `"${text.replace(/"/g, "\"\"")}"`;
   }
   return text;
