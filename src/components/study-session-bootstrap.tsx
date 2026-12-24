@@ -79,6 +79,10 @@ export function StudySessionBootstrap({ studySlug }: StudySessionBootstrapProps)
       };
     }
 
+    if (pathname.endsWith("/start")) {
+      return;
+    }
+
     if (currentSessionId) {
       if (getCurrentSessionId(studySlug) !== currentSessionId) {
         saveCurrentSessionId(studySlug, currentSessionId);

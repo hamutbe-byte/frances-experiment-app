@@ -218,4 +218,12 @@ select * from public.telemetry_events where session_id = 'mq1386pwls3szcyc' orde
 - Telemetry is disabled by default in local development for speed. Turn it on by setting `NEXT_PUBLIC_ENABLE_TELEMETRY=true` when you want to profile participant behavior.
 - The dev jump toolbar is disabled by default. Turn it on with `NEXT_PUBLIC_ENABLE_DEV_TOOLS=true`.
 - The local server reads app flags from `.env.local`; `run-server.cmd` only sets the Node path and starts the build/server.
-- Set `NEXT_PUBLIC_ENABLE_SESSION_RESUME=false` to prevent the app from restoring the last browser session from `localStorage`. A `?session=...` URL still opens that exact session.
+- `NEXT_PUBLIC_ENABLE_SESSION_RESUME=false` disables the shared route fallback to `localStorage`. The participant start screen still checks for an existing participation; dev toolbar mode does not automatically resume from the start screen.
+
+### Participant recovery
+
+In participant mode, reopening the main study link restores the existing session using browser storage and the signed ownership cookie. The start screen checks persisted responses and routes to the first unfinished phase/item. An unfinished initial questionnaire is a browser-local draft; submitting it uses a random creation key, so retrying the same submission does not create a second participant record. NVLT checkpoints are saved to the session after each page. Submitted study answers are retained locally until the server acknowledges them, then removed from the retry queue.
+
+For a participant who changes browsers or loses the ownership cookie, open the authenticated admin session detail page and copy its recovery link for the questionnaire email. The signed link expires after seven days. Send it manually to the intended participant only; it is a bearer credential, not a public participant URL. No automatic emails are sent. Unsubmitted drafts and offline answers on another device cannot be recovered from the server.
+
+Run the recovery scenario with `PARTICIPANT_CHECK_RESUME=true` and `PARTICIPANT_CHECK_NVLT=true`. The bot retries questionnaire creation and closes/reopens the browser tab during the questionnaire, NVLT, learning, distractor, recall, recognition and matching phases. Use an isolated local store for development testing.

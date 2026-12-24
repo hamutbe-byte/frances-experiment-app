@@ -54,14 +54,26 @@ const timeoutMs = Number(process.env.PARTICIPANT_TIMEOUT_MS ?? 20_000);
 const debug = process.env.PARTICIPANT_DEBUG === "true";
 const checkTelemetry = process.env.PARTICIPANT_CHECK_TELEMETRY === "true";
 const checkNvlt = process.env.PARTICIPANT_CHECK_NVLT === "true";
+const checkResume = process.env.PARTICIPANT_CHECK_RESUME === "true";
+
+async function reopen(page: Page, stage: string, id?: string) {
+  const context = page.context();
+  await page.close();
+  const next = await context.newPage();
+  next.setDefaultTimeout(timeoutMs);
+  await next.goto(appUrl("/"), { waitUntil: "domcontentloaded" });
+  if (id) await next.waitForURL(url => url.pathname.includes(stage) && url.searchParams.get("session") === id);
+  log(`Reopened ${stage}${id ? " with same session" : ""}`);
+  return next;
+}
 // One-based word positions for the default 1000 and 2000 sections.
 const nvltSelections = [
   "543", "123", "512", "246", "426", "543", "531", "314", "623", "241",
   "316", "631", "132", "243", "321", "624", "241", "513", "562", "452"
 ];
 
-const supabaseUrl = process.env.SUPABASE_URL ?? "";
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+const supabaseUrl = process.env.SUPABASE_URL?.trim() ?? "";
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
 const supabase =
   supabaseUrl && supabaseServiceRoleKey
     ? createClient(supabaseUrl, supabaseServiceRoleKey, {
@@ -187,6 +199,10 @@ async function fillQuestionnaire(page: Page) {
   await personal.locator('input[type="email"]').fill("study-bot@example.invalid");
   await personal.locator('input[type="number"]').fill("29");
   await personal.locator('input[name="gender"]').nth(1).check();
+  if (checkResume) {
+    page = await reopen(page, "questionnaire");
+    await expect(page.locator('input[type="email"]').first()).toHaveValue("study-bot@example.invalid");
+  }
 
   const sections = page.locator("section.form-section");
 
@@ -250,6 +266,7 @@ async function fillQuestionnaire(page: Page) {
   }
 
   await page.locator(".actions button").last().click();
+  return page;
 }
 
 async function completeLearning(page: Page, sessionId: string) {
@@ -296,6 +313,7 @@ async function completeLearning(page: Page, sessionId: string) {
         waitUntil: "commit"
       });
     }
+    if (checkResume && trial.trialIndex === 2) page = await reopen(page, "/learn/3", sessionId);
   }
 
   await waitForSessionBundle(sessionId, { comprehension: version.learningTrials.length, status: "distractor" });
@@ -305,12 +323,12 @@ async function completeLearning(page: Page, sessionId: string) {
     assert.equal((await late.json()).session.status, "distractor");
     log("Late learning update did not regress the session.");
   }
+  return page;
 }
 
 async function completeDistractor(page: Page, sessionId: string) {
-  const startButton = page.locator(".corsi-actions button").first();
-
   for (let trialIndex = 1; trialIndex <= 20; trialIndex += 1) {
+    const startButton = page.locator(".corsi-actions button").first();
     const trial = getCorsiTrial(sessionId, trialIndex);
     const expectedSequence = getExpectedCorsiResponse(trial.direction, trial.sequence);
 
@@ -324,6 +342,7 @@ async function completeDistractor(page: Page, sessionId: string) {
 
     if (trialIndex < 20) {
       await expect(startButton).toBeEnabled({ timeout: timeoutMs });
+      if (checkResume && trialIndex === 2) page = await reopen(page, "/distractor", sessionId);
     } else {
       await waitForSessionBundle(sessionId, { distractor: 20 });
       await page.evaluate((sessionIdValue) => {
@@ -338,6 +357,7 @@ async function completeDistractor(page: Page, sessionId: string) {
   }
 
   await waitForSessionBundle(sessionId, { distractor: 20, status: "recall" });
+  return page;
 }
 
 async function completeRecall(page: Page, sessionId: string) {
@@ -358,6 +378,7 @@ async function completeRecall(page: Page, sessionId: string) {
     }
     await page.locator("#recall-answer").fill(prompt.pseudoword);
     await page.locator(".question-block .actions button").click();
+    if (checkResume && position === 2) page = await reopen(page, "/recall/2", sessionId);
 
     await expect(page.locator(".option-button").first()).toBeVisible({ timeout: timeoutMs });
     const correctOptionPosition = prompt.recognitionOptions.findIndex((option) => option.isCorrect);
@@ -375,28 +396,31 @@ async function completeRecall(page: Page, sessionId: string) {
         waitUntil: "commit"
       });
     }
+    if (checkResume && position === 3) page = await reopen(page, "/recall/4", sessionId);
   }
 
   await waitForSessionBundle(sessionId, { recall: promptOrder.length, recognition: promptOrder.length, status: "matching" });
+  return page;
 }
 
 async function completeMatching(page: Page, sessionId: string) {
   const study = getStudyOrThrow(studySlug);
   const bundle = await waitForSessionBundle(sessionId, { recall: 8, recognition: 8 });
   const order = bundle.session.matchingTrialOrder.length > 0 ? bundle.session.matchingTrialOrder : study.matchingTrials.map((entry) => entry.trialIndex);
-  const answerButtons = page.locator(".matching-panel .answer-button");
-
   for (let position = 0; position < order.length; position += 1) {
+    const answerButtons = page.locator(".matching-panel .answer-button");
     const trialIndex = order[position];
     const trial = study.matchingTrials.find((entry) => entry.trialIndex === trialIndex);
     assert.ok(trial, `Missing matching trial ${trialIndex}.`);
 
     await answerButtons.nth(trial.correctAnswer === "yes" ? 0 : 1).click();
     await waitForSessionBundle(sessionId, { matching: position + 1 });
+    if (checkResume && position === 2) page = await reopen(page, "/matching", sessionId);
   }
 
   await waitForSessionBundle(sessionId, { matching: order.length, status: "complete" });
   await expect(page.locator(".screen-panel")).toContainText(/סיום|בוצע|הושלם/).catch(() => null);
+  return page;
 }
 
 async function verifyDatabase(sessionId: string) {
@@ -504,10 +528,17 @@ async function main() {
       await route.continue();
       return;
     }
-
-    await route.continue({ headers: { ...request.headers(), "x-frances-automated-test": "participant-bot" } });
+    const headers: Record<string, string> = { ...request.headers(), "x-frances-automated-test": "participant-bot" };
+    if (checkResume && headers["x-frances-creation-key"]) {
+      const first = await route.fetch({ headers });
+      const retry = await route.fetch({ headers });
+      assert.ok(first.ok() && retry.ok());
+      assert.equal((await first.json()).session.id, (await retry.json()).session.id);
+      log("Repeated questionnaire submission returned the same session.");
+      await route.fulfill({ response: retry });
+    } else await route.continue({ headers });
   });
-  const page = await context.newPage();
+  let page = await context.newPage();
   participantRequest = context.request;
   page.setDefaultTimeout(timeoutMs);
 
@@ -530,18 +561,26 @@ async function main() {
     await page.goto(startUrl, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle");
     const consentButton = page.locator(".consent-actions button");
+    await expect(consentButton.or(languageProfiles(page).first())).toBeVisible({ timeout: timeoutMs });
     if (await consentButton.isVisible()) {
       await consentButton.click();
     }
     await expect(languageProfiles(page).first()).toBeVisible({ timeout: timeoutMs });
 
-    await fillQuestionnaire(page);
+    page = await fillQuestionnaire(page);
     if (checkNvlt) {
       await page.locator(".nvlt-example-actions button").click();
-      for (const selections of nvltSelections) {
+      for (const [index, selections] of nvltSelections.entries()) {
         const inputs = page.locator("input.nvlt-number-input");
         for (const [i, value] of [...selections].entries()) await inputs.nth(i).fill(value);
         await page.locator(".nvlt-bottom-controls button").last().click();
+        if (checkResume && index === 1) {
+          const id = new URL(page.url()).searchParams.get("session");
+          assert.ok(id);
+          await expect(page.locator(".nvlt-page-title")).toContainText("3");
+          page = await reopen(page, "/nvlt", id);
+          await expect(page.locator(".nvlt-page-title")).toContainText("3");
+        }
       }
       log("Submitted default NVLT sections.");
     }
@@ -569,10 +608,10 @@ async function main() {
     assert.equal(bundleAfterQuestionnaire.questionnaire?.firstName, "נועה");
     assert.equal(bundleAfterQuestionnaire.questionnaire?.lastName, "כהן");
 
-    await completeLearning(page, sessionId);
-    await completeDistractor(page, sessionId);
-    await completeRecall(page, sessionId);
-    await completeMatching(page, sessionId);
+    page = await completeLearning(page, sessionId);
+    page = await completeDistractor(page, sessionId);
+    page = await completeRecall(page, sessionId);
+    page = await completeMatching(page, sessionId);
 
     const finalBundle = await waitForSessionBundle(sessionId, {
       questionnaire: true,

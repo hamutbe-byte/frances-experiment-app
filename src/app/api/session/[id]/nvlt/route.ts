@@ -10,6 +10,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const expected = getConfiguredNvltLevels().flatMap(level =>
     level.questions.map(question => ({ level: level.id, question }))
   );
+  const progress = new URL(request.url).searchParams.get("nextQuestionIndex");
+  const nextQuestionIndex = progress === null ? expected.length : Number(progress);
+  if (!Number.isInteger(nextQuestionIndex) || nextQuestionIndex < 0 || nextQuestionIndex > expected.length) return new Response("Invalid progress", { status: 400 });
   if (!Array.isArray(rows) || rows.length !== expected.length || expected.some(({ level, question }, i) => {
     const row = rows[i];
     if (!row || row.level !== level || row.order !== question.order ||
@@ -22,6 +25,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     await saveNvlt(id, {
       version: getNvltMetadata().id, submittedAt: new Date().toISOString(),
+      ...(nextQuestionIndex < expected.length ? { nextQuestionIndex } : {}),
       questions: rows.map(({ level, order, selections, durationMs }) => ({ level, order, selections, durationMs }))
     });
     return Response.json({ ok: true });

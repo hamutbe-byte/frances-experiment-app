@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { useResolvedContent } from "@/components/content-provider";
 import { EditableContentText } from "@/components/editable-content-text";
 import { StartPhaseClient } from "@/components/start-phase-client";
 import { researchConsentText } from "@/content/research-consent-text";
-import { buildStudyPath } from "@/lib/session-client";
+import { buildStudyPath, getCurrentSessionId, getSessionBundleRequest, saveCurrentSessionId } from "@/lib/session-client";
+import { resumePath } from "@/lib/resume-path";
 
 interface ResearchConsentGateProps {
   studySlug: string;
@@ -16,19 +17,39 @@ interface ResearchConsentGateProps {
 
 export function ResearchConsentGate({ studySlug, alwaysShow = false }: ResearchConsentGateProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { snapshot } = useResolvedContent();
   const consentText = snapshot.researchConsentText as typeof researchConsentText;
   const storageKey = `research-consent-v1:${studySlug}`;
+  const [checking, setChecking] = useState(true);
+  const [resumeError, setResumeError] = useState(false);
   const [hasConsented, setHasConsented] = useState(() => {
     if (typeof window === "undefined") {
       return false;
     }
 
-    return window.sessionStorage.getItem(storageKey) === "accepted";
+    return window.localStorage.getItem(storageKey) === "accepted";
   });
 
+  useEffect(() => {
+    const id = searchParams.get("session") ?? getCurrentSessionId(studySlug);
+    if (alwaysShow || process.env.NEXT_PUBLIC_ENABLE_DEV_TOOLS === "true" || !id) { setChecking(false); return; }
+    let cancelled = false;
+    void getSessionBundleRequest(id).then(bundle => {
+      if (cancelled) return;
+      if (bundle.questionnaire) {
+        saveCurrentSessionId(studySlug, id);
+        router.replace(resumePath(bundle));
+      } else setChecking(false);
+    }).catch(() => { if (!cancelled) { setChecking(false); setResumeError(true); } });
+    return () => { cancelled = true; };
+  }, [alwaysShow, router, searchParams, studySlug]);
+
+  if (checking) return <p className="status">בודק השתתפות קיימת...</p>;
+  if (resumeError) return <section className="panel"><p>לא ניתן לשחזר את ההשתתפות. נסו שוב או פנו לחוקר לקבלת קישור חזרה.</p><button className="button" onClick={() => window.location.reload()}>נסו שוב</button></section>;
+
   if (hasConsented && !alwaysShow) {
-    return <StartPhaseClient studySlug={studySlug} consentAcceptedAt={window.sessionStorage.getItem(storageKey + ":at") ?? undefined} />;
+    return <StartPhaseClient studySlug={studySlug} consentAcceptedAt={window.localStorage.getItem(storageKey + ":at") ?? undefined} />;
   }
 
   return (
@@ -49,8 +70,8 @@ export function ResearchConsentGate({ studySlug, alwaysShow = false }: ResearchC
           type="button"
           className="button"
           onClick={() => {
-            window.sessionStorage.setItem(storageKey, "accepted");
-            window.sessionStorage.setItem(storageKey + ":at", new Date().toISOString());
+            window.localStorage.setItem(storageKey, "accepted");
+            window.localStorage.setItem(storageKey + ":at", new Date().toISOString());
             setHasConsented(true);
             if (alwaysShow) {
               router.push(buildStudyPath(studySlug, "start"));

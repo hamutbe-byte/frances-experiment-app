@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 
 import { createSession } from "@/lib/store";
 import { issueOwnerCookie } from "@/lib/session-access";
@@ -11,6 +12,9 @@ export async function POST(request: Request) {
       return new NextResponse("Invalid session payload.", { status: 400 });
     }
 
+    const key = request.headers.get("x-frances-creation-key");
+    if (key && !/^[a-f0-9]{32}$/i.test(key)) return new NextResponse("Invalid creation key", { status: 400 });
+    const id = key ? createHash("sha256").update(`frances:create:${body.studySlug}:${key}`).digest("hex").slice(0, 32) : undefined;
     const result = await createSession({
       ...body,
       device: {
@@ -18,7 +22,7 @@ export async function POST(request: Request) {
         editModeDeployment: process.env.NEXT_PUBLIC_CONTENT_EDITOR_ENABLED?.trim() === "true",
         automatedTest: request.headers.get("x-frances-automated-test") === "participant-bot"
       }
-    });
+    }, id);
     const response = NextResponse.json(result);
     issueOwnerCookie(response, result.session.id);
     return response;

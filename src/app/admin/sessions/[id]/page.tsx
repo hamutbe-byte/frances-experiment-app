@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { requireAdmin } from "@/lib/admin-page";
 import { getSessionBundle } from "@/lib/store";
+import { resumeToken } from "@/lib/session-access";
 import type { SessionBundle } from "@/lib/types";
 
 interface Props {
@@ -104,6 +105,11 @@ export default async function AdminSessionDetailPage({ params }: Props) {
           <span className="eyebrow">Admin</span>
           <h1>Session Detail</h1>
           <p>{bundle.session.id}</p>
+          {bundle.questionnaire?.email && process.env.VERCEL && (() => {
+            const expires = Date.now() + 7 * 86400000;
+            const link = `https://frances-experiment-app.vercel.app/api/resume?${new URLSearchParams({ id, expires: String(expires), token: resumeToken(id, expires) })}`;
+            return <label>Recovery link (valid 7 days) for {bundle.questionnaire.email}<input readOnly value={link} className="text-input" /></label>;
+          })()}
         </section>
 
         <section className="panel admin-panel">

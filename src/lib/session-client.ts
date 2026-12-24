@@ -88,11 +88,18 @@ export function updateCachedSessionBundle<T>(studySlug: string, sessionId: strin
 }
 
 export async function createSessionRequest(studySlug: string, device: DeviceSnapshot, questionnaire?: ParticipantQuestionnaireInput | null) {
+  const storageKey = `frances-create:${studySlug}`;
+  let key = questionnaire ? localStorage.getItem(storageKey) : null;
+  if (questionnaire && !key) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(storageKey, key);
+  }
   return readJson<CreateSessionResult>(
     await fetch("/api/session", {
       method: "POST",
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        ...(key ? { "x-frances-creation-key": key } : {})
       },
       body: JSON.stringify({ studySlug, device, questionnaire })
     })
@@ -100,9 +107,40 @@ export async function createSessionRequest(studySlug: string, device: DeviceSnap
 }
 
 export async function getSessionBundleRequest(sessionId: string) {
+  await replayPendingAnswers(sessionId);
   const bundle = await readJson<SessionBundle>(await fetch(`/api/session/${sessionId}`, { cache: "no-store" }));
   cacheSessionBundle(bundle.session.studySlug, sessionId, bundle);
   return bundle;
+}
+
+// Persist each submitted answer before starting the network request.
+const activeAnswers = new Set<string>();
+export function persistPendingAnswer(url: string, body: string) {
+  const key = `frances-pending:${url}:${body}`;
+  window.localStorage.setItem(key, body);
+  return key;
+}
+async function durableAnswerFetch(url: string, init: RequestInit) {
+  const key = persistPendingAnswer(url, String(init.body));
+  activeAnswers.add(key);
+  try {
+    const response = await fetch(url, { ...init, keepalive: true });
+    if (response.ok) window.localStorage.removeItem(key);
+    return response;
+  } finally { activeAnswers.delete(key); }
+}
+
+export async function replayPendingAnswers(sessionId: string) {
+  const prefix = `frances-pending:/api/session/${sessionId}/`;
+  for (const key of Object.keys(window.localStorage).filter(key => key.startsWith(prefix))) {
+    if (activeAnswers.has(key)) continue;
+    const body = window.localStorage.getItem(key);
+    if (!body) continue;
+    const url = key.slice("frances-pending:".length, key.length - body.length - 1);
+    await durableAnswerFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body }).then(response => {
+      if (!response.ok) throw new Error("Pending answer could not be saved");
+    });
+  }
 }
 
 export async function updateSessionStatusRequest(sessionId: string, status: SessionStage) {
@@ -126,7 +164,7 @@ export async function submitComprehensionRequest(
   responseTimeMs: number
 ) {
   return readJson<{ nextTrialIndex: number; completed: boolean }>(
-    await fetch(`/api/session/${sessionId}/comprehension`, {
+    await durableAnswerFetch(`/api/session/${sessionId}/comprehension`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -153,7 +191,7 @@ export async function submitRecallRequest(
   }
 ) {
   return readJson<{ response: RecallItemResponse }>(
-    await fetch(`/api/session/${sessionId}/recall`, {
+    await durableAnswerFetch(`/api/session/${sessionId}/recall`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -175,7 +213,7 @@ export async function submitDistractorRequest(
   }
 ) {
   return readJson<{ correct: boolean }>(
-    await fetch(`/api/session/${sessionId}/distractor`, {
+    await durableAnswerFetch(`/api/session/${sessionId}/distractor`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -192,7 +230,7 @@ export async function submitRecognitionRequest(
   responseTimeMs: number
 ) {
   return readJson<{ nextPromptIndex: number; completed: boolean }>(
-    await fetch(`/api/session/${sessionId}/recognition`, {
+    await durableAnswerFetch(`/api/session/${sessionId}/recognition`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -213,7 +251,7 @@ export async function submitMatchingRequest(
   responseTimeMs: number
 ) {
   return readJson<{ nextTrialIndex: number; completed: boolean }>(
-    await fetch(`/api/session/${sessionId}/matching`, {
+    await durableAnswerFetch(`/api/session/${sessionId}/matching`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"

@@ -441,12 +441,14 @@ function updateBundle(sessionId: string, updater: (bundle: SessionBundle) => voi
   return cloneBundle(bundle);
 }
 
-function createSessionLocal(input: CreateSessionInput): CreateSessionResult {
+function createSessionLocal(input: CreateSessionInput, requestedId?: string): CreateSessionResult {
   const store = readStore();
   const study = getStudyOrThrow(input.studySlug);
   const sessions = store.bundles.map((bundle) => bundle.session);
   const version = chooseBalancedVersion(study, sessions);
-  const sessionId = makeSessionId();
+  const sessionId = requestedId ?? makeSessionId();
+  const existing = store.bundles.find(b => b.session.id === sessionId);
+  if (existing) return { session: cloneBundle(existing).session, nextPath: buildStudyPathWithSession(study.slug, "learn/1", sessionId) };
   const participantOrders = makeParticipantOrders(study, sessionId);
   const timestamp = nowIso();
 
@@ -1006,12 +1008,12 @@ async function listSupabaseBundles(): Promise<SessionBundle[]> {
   );
 }
 
-async function createSessionSupabase(input: CreateSessionInput): Promise<CreateSessionResult> {
+async function createSessionSupabase(input: CreateSessionInput, requestedId?: string): Promise<CreateSessionResult> {
   const client = getSupabaseClient();
   const study = getStudyOrThrow(input.studySlug);
   const sessions = await listSupabaseBundles();
   const version = chooseBalancedVersion(study, sessions.map((bundle) => bundle.session));
-  const sessionId = makeSessionId();
+  const sessionId = requestedId ?? makeSessionId();
   const participantOrders = makeParticipantOrders(study, sessionId);
   const timestamp = nowIso();
   const questionnaire = normaliseQuestionnaire(input.questionnaire);
@@ -1034,6 +1036,10 @@ async function createSessionSupabase(input: CreateSessionInput): Promise<CreateS
 
   const { error } = await client.from("sessions").insert(sessionRow);
   if (error) {
+    if (requestedId && error.code === "23505") {
+      const existing = await getSupabaseBundle(sessionId);
+      if (existing) return { session: existing.session, nextPath: buildStudyPathWithSession(study.slug, "learn/1", sessionId) };
+    }
     throw error;
   }
 
@@ -1133,7 +1139,7 @@ async function saveComprehensionResponseSupabase(sessionId: string, input: Compr
     answered_at: nowIso()
   };
 
-  const { error } = await client.from("comprehension_responses").insert(response);
+  const { error } = await client.from("comprehension_responses").upsert(response, { onConflict: "session_id,trial_index", ignoreDuplicates: true });
   if (error) {
     throw error;
   }
@@ -1185,7 +1191,7 @@ async function saveRecallResponseSupabase(sessionId: string, input: RecallInput)
     submitted_at: nowIso()
   };
 
-  const { error } = await client.from("recall_responses").insert(response);
+  const { error } = await client.from("recall_responses").upsert(response, { onConflict: "session_id,prompt_index", ignoreDuplicates: true });
   if (error) {
     throw error;
   }
@@ -1232,7 +1238,7 @@ async function saveDistractorResponseSupabase(sessionId: string, input: Distract
     answered_at: nowIso()
   };
 
-  const { error } = await client.from("distractor_responses").insert(response);
+  const { error } = await client.from("distractor_responses").upsert(response, { onConflict: "session_id,trial_index", ignoreDuplicates: true });
   if (error) {
     throw error;
   }
@@ -1286,7 +1292,7 @@ async function saveRecognitionResponseSupabase(sessionId: string, input: Recogni
     answered_at: nowIso()
   };
 
-  const { error } = await client.from("recognition_responses").insert(response);
+  const { error } = await client.from("recognition_responses").upsert(response, { onConflict: "session_id,prompt_index", ignoreDuplicates: true });
   if (error) {
     throw error;
   }
@@ -1347,7 +1353,7 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
   };
 
   if (!existing) {
-    const { error } = await client.from("matching_responses").insert(response);
+    const { error } = await client.from("matching_responses").upsert(response, { onConflict: "session_id,trial_index", ignoreDuplicates: true });
     if (error) throw error;
   }
 
@@ -1408,8 +1414,8 @@ export function isSupabaseMode() {
   return getStorageMode() === "supabase";
 }
 
-export function createSession(input: CreateSessionInput) {
-  return (isSupabaseMode() ? createSessionSupabase(input) : createSessionLocal(input)) as ReturnType<typeof createSessionLocal>;
+export function createSession(input: CreateSessionInput, requestedId?: string) {
+  return (isSupabaseMode() ? createSessionSupabase(input, requestedId) : createSessionLocal(input, requestedId)) as ReturnType<typeof createSessionLocal>;
 }
 
 export function getSessionBundle(sessionId: string) {

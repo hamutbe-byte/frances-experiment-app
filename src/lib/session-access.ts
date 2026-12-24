@@ -32,3 +32,12 @@ export function ownsSession(request: Request, id: string) {
   const token = cookies.get(cookieName(id))?.value;
   return !!token && /^[a-f0-9]{64}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(signature(id)));
 }
+
+export function resumeToken(id: string, expires: number) {
+  return createHmac("sha256", signature(id)).update(`frances:resume:v1:${expires}`).digest("hex");
+}
+
+export function validResumeToken(id: string, expires: number, token: string) {
+  return /^[a-z0-9]+$/i.test(id) && Number.isSafeInteger(expires) && expires > Date.now() &&
+    /^[a-f0-9]{64}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(resumeToken(id, expires)));
+}

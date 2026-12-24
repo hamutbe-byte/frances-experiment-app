@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { appendQueryParams } from "@/lib/study-paths";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useResolvedContent } from "@/components/content-provider";
 import { EditableContentText } from "@/components/editable-content-text";
 import { formatContent } from "@/lib/content";
+import { getSessionBundleRequest } from "@/lib/session-client";
 import type { NvltLevel, NvltQuestion } from "@/lib/nvlt";
 
 interface NvltTestClientProps {
@@ -46,6 +47,38 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
   const [failed, setFailed] = useState(false);
   const enteredAt = useRef(0);
   const durations = useRef<number[]>([]);
+  const draftKey = `frances-nvlt-draft:${searchParams.get("session") ?? "preview"}`;
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      if (draft) {
+        setQuestionIndex(draft.index);
+        setAnswers(draft.answers);
+        durations.current = draft.durations;
+      }
+    } catch { /* Invalid draft. */ }
+    enteredAt.current = performance.now();
+    const id = searchParams.get("session");
+    if (!localStorage.getItem(draftKey) && id) {
+      void getSessionBundleRequest(id).then(bundle => {
+        const nvlt = bundle.questionnaire?.nvlt;
+        if (nvlt?.nextQuestionIndex !== undefined) {
+          const saved: AnswerMap = {};
+          nvlt.questions.forEach(row => row.selections.forEach((value, j) => {
+            if (value !== null) saved[makeAnswerKey(row.level, row.order, j)] = value - 1;
+          }));
+          setAnswers(saved);
+          setQuestionIndex(nvlt.nextQuestionIndex);
+          durations.current = nvlt.questions.map(row => row.durationMs);
+        }
+        setRestored(true);
+      }).catch(() => setFailed(true));
+    } else setRestored(true);
+  }, [draftKey]);
+  useEffect(() => {
+    if (restored) localStorage.setItem(draftKey, JSON.stringify({ index: questionIndex, answers, durations: durations.current }));
+  }, [restored, draftKey, questionIndex, answers]);
 
   const questions = useMemo<FlatQuestion[]>(() => {
     return levels.flatMap((level) =>
@@ -80,24 +113,21 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
 
   async function advance() {
     recordTime();
-    if (!isLastQuestion) {
-      setQuestionIndex(questionIndex + 1);
-      return;
-    }
-    if (!nextPath) return;
     const session = searchParams.get("session");
     if (!session) {
-      router.push(nextPath);
+      if (!isLastQuestion) setQuestionIndex(questionIndex + 1);
+      else if (nextPath) router.push(nextPath);
       return;
     }
     setSaving(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/session/" + encodeURIComponent(session) + "/nvlt", {
+      const response = await fetch("/api/session/" + encodeURIComponent(session) + "/nvlt?nextQuestionIndex=" + (questionIndex + 1), {
         method: "POST",
+        keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(questions.map(({ levelId, question }, i) => ({
-          level: levelId, order: question.order, durationMs: durations.current[i],
+          level: levelId, order: question.order, durationMs: durations.current[i] ?? 0,
           selections: question.prompts.map((_, j) => {
             const value = answers[makeAnswerKey(levelId, question.order, j)];
             return value === undefined ? null : value + 1;
@@ -105,7 +135,13 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
         })))
       });
       if (!response.ok) throw new Error("Save failed");
-      router.push(appendQueryParams(nextPath, { session }));
+      if (!isLastQuestion) {
+        setQuestionIndex(questionIndex + 1);
+        setSaving(false);
+        return;
+      }
+      localStorage.removeItem(draftKey);
+      if (nextPath) router.push(appendQueryParams(nextPath, { session }));
     } catch {
       setFailed(true);
       setSaving(false);
@@ -139,6 +175,8 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
       return next;
     });
   }
+
+  if (!restored) return <p className="status">{failed ? "טעינת ההתקדמות נכשלה. רעננו את הדף." : "טוען התקדמות..."}</p>;
 
   return (
     <section className="nvlt-stage">

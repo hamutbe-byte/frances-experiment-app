@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { resumePath } from "@/lib/resume-path";
 
 import {
   clearCachedSessionBundle,
@@ -49,7 +50,10 @@ export function useStudySessionBundle({
     }
 
     setSessionId(resolvedSessionId);
-    const cachedBundle = getCachedSessionBundle<SessionBundle>(studySlug, resolvedSessionId);
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const directEntry = process.env.NEXT_PUBLIC_ENABLE_DEV_TOOLS !== "true" &&
+      !!navigation && new URL(navigation.name).pathname === window.location.pathname;
+    const cachedBundle = directEntry ? null : getCachedSessionBundle<SessionBundle>(studySlug, resolvedSessionId);
     setError(null);
     if (cachedBundle) {
       setBundle(cachedBundle);
@@ -63,6 +67,13 @@ export function useStudySessionBundle({
     void getSessionBundleRequest(resolvedSessionId)
       .then((result) => {
         if (!cancelled) {
+          if (directEntry && result.questionnaire) {
+            const target = resumePath(result);
+            if (new URL(target, location.origin).pathname !== location.pathname) {
+              location.replace(target);
+              return;
+            }
+          }
           setBundle(result);
           setIsResolvingSession(false);
         }
@@ -72,7 +83,7 @@ export function useStudySessionBundle({
         const isMissingSession = message.toLowerCase().includes("not found");
 
         if (!cancelled && !cachedBundle) {
-          if (isMissingSession) {
+          if (isMissingSession && process.env.NEXT_PUBLIC_ENABLE_DEV_TOOLS === "true") {
             clearCurrentSessionId(studySlug);
             clearCachedSessionBundle(studySlug, resolvedSessionId);
             window.location.replace(window.location.pathname);
@@ -89,7 +100,7 @@ export function useStudySessionBundle({
         }
       });
 
-    void updateSessionStatusRequest(resolvedSessionId, stage).catch((caughtError) => {
+    if (!directEntry) void updateSessionStatusRequest(resolvedSessionId, stage).catch((caughtError) => {
       if (!cancelled && !cachedBundle) {
         setError(caughtError instanceof Error ? caughtError.message : stageErrorMessage);
       }

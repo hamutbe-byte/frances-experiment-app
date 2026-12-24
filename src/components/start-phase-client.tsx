@@ -279,6 +279,18 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     disabilityExplanation: "",
     languageProfiles: Array.from({ length: initialLanguageProfileCount }, () => makeEmptyLanguageProfile("עברית"))
   });
+  const draftKey = `frances-questionnaire-draft:${studySlug}`;
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      if (draft) setForm(current => ({ ...current, ...draft }));
+    } catch { /* Ignore invalid drafts. */ }
+    setDraftLoaded(true);
+  }, [draftKey]);
+  useEffect(() => {
+    if (draftLoaded) localStorage.setItem(draftKey, JSON.stringify(form));
+  }, [draftLoaded, form, draftKey]);
 
   const birthCountry = countryCode(form.countryOfBirth);
   const otherCountry = form.immigrationCountry.trim() === "לא רלוונטי" || !form.immigrationCountry.trim()
@@ -537,6 +549,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
       setError(null);
       const result = await createSessionRequest(studySlug, getDeviceSnapshot(), buildQuestionnairePayload());
       saveCurrentSessionId(studySlug, result.session.id);
+      localStorage.removeItem(draftKey);
       const nextPath = searchParams.get("next") ?? result.nextPath;
       startTransition(() => {
         router.push(nextPath.startsWith("/nvlt?") ? appendSessionToPath(nextPath, result.session.id) : nextPath);

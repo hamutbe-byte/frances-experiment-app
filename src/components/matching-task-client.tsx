@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { BilingualInstructionText } from "@/components/bilingual-instruction-text";
 import { useResolvedContent } from "@/components/content-provider";
 import { EditableContentText } from "@/components/editable-content-text";
 import { formatContent } from "@/lib/content";
-import { buildStudyPathWithSession, clearCachedSessionBundle, submitMatchingRequest, updateCachedSessionBundle } from "@/lib/session-client";
+import { buildStudyPathWithSession, clearCachedSessionBundle, persistPendingAnswer, submitMatchingRequest, updateCachedSessionBundle } from "@/lib/session-client";
 import { getStudyOrThrow } from "@/lib/study";
 import { useStageTelemetry } from "@/lib/telemetry";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
@@ -39,6 +39,7 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
   const [retry, setRetry] = useState<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const study = useMemo(() => getStudyOrThrow(studySlug), [studySlug]);
+  const initializedSession = useRef<string | null>(null);
 
   useStageTelemetry(sessionId, "matching");
 
@@ -79,12 +80,14 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
       setIsFinished(true);
       return;
     }
+    if (initializedSession.current === bundle.session.id) return;
+    initializedSession.current = bundle.session.id;
 
     const order = bundle.session.matchingTrialOrder.length > 0 ? bundle.session.matchingTrialOrder : study.matchingTrials.map((entry) => entry.trialIndex);
     const answered = new Set(bundle.matching.map((entry) => entry.trialIndex));
     setMatchingOrder(order);
     setAnsweredTrialIndexes(answered);
-    const nextTrial = trialByIndex(order[0]);
+    const nextTrial = searchParams.get("devJump") === "1" ? trialByIndex(order[0]) : firstUnansweredTrial(answered, order);
     if (!nextTrial) {
       setIsFinished(true);
       return;
@@ -106,6 +109,7 @@ export function MatchingTaskClient({ studySlug }: MatchingTaskClientProps) {
     const completed = !nextTrial;
     const write = () => submitMatchingRequest(sessionId, trial.trialIndex, answer, responseTimeMs);
     if (completed) {
+      persistPendingAnswer(`/api/session/${sessionId}/matching`, JSON.stringify({ trialIndex: trial.trialIndex, answer, responseTimeMs }));
       const finish = async () => {
         setRetry(null);
         setIsPending(true);
