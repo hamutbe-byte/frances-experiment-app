@@ -1,3 +1,4 @@
+import { ownsSession } from "@/lib/session-access";
 import { after, NextResponse } from "next/server";
 import { syncCompletedSession } from "@/lib/sheets";
 
@@ -15,6 +16,7 @@ interface Params {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { id } = await params;
+    if (!ownsSession(request, id)) return new Response("Session not found", { status: 404 });
     const body = (await request.json()) as {
       trialIndex: number;
       answer: MatchingAnswer;

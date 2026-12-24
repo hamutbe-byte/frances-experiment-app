@@ -1,3 +1,4 @@
+import { ownsSession } from "@/lib/session-access";
 import { NextResponse } from "next/server";
 
 import { saveRecallResponse } from "@/lib/store";
@@ -11,6 +12,7 @@ interface Params {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { id } = await params;
+    if (!ownsSession(request, id)) return new Response("Session not found", { status: 404 });
     const body = (await request.json()) as {
       promptIndex: number;
       text: string;

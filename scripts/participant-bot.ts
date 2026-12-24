@@ -91,7 +91,17 @@ function appUrl(pathname: string) {
   return new URL(pathname, baseUrl).toString();
 }
 
+let participantRequest: Page["request"];
 async function fetchJson<T>(pathname: string): Promise<T> {
+  if (pathname.startsWith("/api/session/")) {
+    const response = await participantRequest.get(appUrl(pathname));
+    try {
+      assert.equal(response.status(), 200, "Owner session read");
+      return await response.json() as T;
+    } finally {
+      await response.dispose();
+    }
+  }
   const response = await fetch(appUrl(pathname), { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`${pathname} failed with ${response.status}: ${await response.text()}`);
@@ -289,6 +299,12 @@ async function completeLearning(page: Page, sessionId: string) {
   }
 
   await waitForSessionBundle(sessionId, { comprehension: version.learningTrials.length, status: "distractor" });
+  if (baseUrl.protocol === "https:") {
+    const late = await page.request.post(appUrl("/api/session/" + sessionId), { data: { status: "learning" } });
+    assert.equal(late.status(), 200);
+    assert.equal((await late.json()).session.status, "distractor");
+    log("Late learning update did not regress the session.");
+  }
 }
 
 async function completeDistractor(page: Page, sessionId: string) {
@@ -492,6 +508,7 @@ async function main() {
     await route.continue({ headers: { ...request.headers(), "x-frances-automated-test": "participant-bot" } });
   });
   const page = await context.newPage();
+  participantRequest = context.request;
   page.setDefaultTimeout(timeoutMs);
 
   if (debug) {
@@ -541,6 +558,12 @@ async function main() {
     const sessionId = new URL(page.url()).searchParams.get("session");
     assert.ok(sessionId, "Expected the questionnaire submission to create a session id.");
     log(`Session id: ${sessionId}`);
+    if (baseUrl.protocol === "https:") {
+      const url = appUrl("/api/session/" + sessionId);
+      assert.equal((await fetch(url)).status, 404);
+      assert.equal((await fetch(url, { method: "POST", body: "{}" })).status, 404);
+      log("Cookie-free reads and writes rejected.");
+    }
 
     const bundleAfterQuestionnaire = await waitForSessionBundle(sessionId, { questionnaire: true });
     assert.equal(bundleAfterQuestionnaire.questionnaire?.firstName, "נועה");

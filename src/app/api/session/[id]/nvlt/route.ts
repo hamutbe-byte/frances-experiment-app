@@ -1,9 +1,11 @@
+import { ownsSession } from "@/lib/session-access";
 import { getConfiguredNvltLevels, getNvltMetadata } from "@/lib/nvlt";
 import { saveNvlt } from "@/lib/store";
 import type { ParticipantQuestionnaire } from "@/lib/types";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!ownsSession(request, id)) return new Response("Session not found", { status: 404 });
   const rows: NonNullable<ParticipantQuestionnaire["nvlt"]>["questions"] = await request.json().catch(() => null);
   const expected = getConfiguredNvltLevels().flatMap(level =>
     level.questions.map(question => ({ level: level.id, question }))

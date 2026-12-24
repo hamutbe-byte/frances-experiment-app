@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { createSession } from "@/lib/store";
+import { issueOwnerCookie } from "@/lib/session-access";
 import type { CreateSessionInput } from "@/lib/types";
 
 export async function POST(request: Request) {
@@ -18,7 +19,9 @@ export async function POST(request: Request) {
         automatedTest: request.headers.get("x-frances-automated-test") === "participant-bot"
       }
     });
-    return NextResponse.json(result);
+    const response = NextResponse.json(result);
+    issueOwnerCookie(response, result.session.id);
+    return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create session.";
     return new NextResponse(message, { status: 500 });

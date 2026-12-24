@@ -1,3 +1,4 @@
+import { ownsSession } from "@/lib/session-access";
 import { NextResponse } from "next/server";
 
 import { appendTelemetry } from "@/lib/store";
@@ -12,6 +13,7 @@ interface Params {
 export async function POST(request: Request, { params }: Params) {
   try {
     const { id } = await params;
+    if (!ownsSession(request, id)) return new Response("Session not found", { status: 404 });
     const body = (await request.json()) as Omit<ClientEvent, "createdAt" | "sessionId">;
     await appendTelemetry(id, body);
     return NextResponse.json({ ok: true });

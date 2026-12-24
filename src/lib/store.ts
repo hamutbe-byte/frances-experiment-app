@@ -1043,7 +1043,10 @@ async function createSessionSupabase(input: CreateSessionInput): Promise<CreateS
   };
 }
 
-async function updateSessionStatusSupabase(sessionId: string, status: SessionStage) {
+const stageOrder: SessionStage[] = ["created", "instructions", "learning", "distractor", "recall", "matching", "complete"];
+
+// Apply the condition in Postgres, not against a potentially stale bundle.
+async function advanceStage(sessionId: string, status: SessionStage) {
   const client = getSupabaseClient();
   const timestamp = nowIso();
   const patch: Partial<SessionRow> = {
@@ -1054,11 +1057,15 @@ async function updateSessionStatusSupabase(sessionId: string, status: SessionSta
     patch.completed_at = timestamp;
   }
 
-  const { error } = await client.from("sessions").update(patch).eq("id", sessionId).is("completed_at", null);
+  const { error } = await client.from("sessions").update(patch).eq("id", sessionId)
+    .is("completed_at", null).in("status", stageOrder.slice(0, stageOrder.indexOf(status) + 1));
   if (error) {
     throw error;
   }
+}
 
+async function updateSessionStatusSupabase(sessionId: string, status: SessionStage) {
+  await advanceStage(sessionId, status);
   const bundle = await getSupabaseBundle(sessionId);
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
@@ -1131,13 +1138,7 @@ async function saveComprehensionResponseSupabase(sessionId: string, input: Compr
     throw error;
   }
 
-  await client
-    .from("sessions")
-    .update({
-      status: input.trialIndex >= trialCount ? "distractor" : "learning",
-      updated_at: nowIso()
-    })
-    .eq("id", sessionId).is("completed_at", null);
+  await advanceStage(sessionId, input.trialIndex >= trialCount ? "distractor" : "learning");
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
@@ -1189,16 +1190,7 @@ async function saveRecallResponseSupabase(sessionId: string, input: RecallInput)
     throw error;
   }
 
-  const sessionResult = await client
-    .from("sessions")
-    .update({
-      status: "recall",
-      updated_at: nowIso()
-    })
-    .eq("id", sessionId).is("completed_at", null);
-  if (sessionResult.error) {
-    throw sessionResult.error;
-  }
+  await advanceStage(sessionId, "recall");
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
@@ -1245,11 +1237,7 @@ async function saveDistractorResponseSupabase(sessionId: string, input: Distract
     throw error;
   }
 
-  const sessionResult = await client.from("sessions").update({ status: "distractor", updated_at: nowIso() })
-    .eq("id", sessionId).is("completed_at", null);
-  if (sessionResult.error) {
-    throw sessionResult.error;
-  }
+  await advanceStage(sessionId, "distractor");
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
@@ -1310,13 +1298,7 @@ async function saveRecognitionResponseSupabase(sessionId: string, input: Recogni
 
   const answeredPromptIndexes = new Set(updatedBundle.recognition.map((entry) => entry.promptIndex));
   const completed = answeredPromptIndexes.size >= study.recallPrompts.length;
-  await client
-    .from("sessions")
-    .update({
-      status: completed ? "matching" : "recall",
-      updated_at: nowIso()
-    })
-    .eq("id", sessionId).is("completed_at", null);
+  await advanceStage(sessionId, completed ? "matching" : "recall");
 
   const refreshed = await getSupabaseBundle(sessionId);
   if (!refreshed) {
