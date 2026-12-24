@@ -200,6 +200,13 @@ export function DistractorClient({ studySlug }: DistractorClientProps) {
     }
   }
 
+  const boxesLeft = Math.max(0, (trial?.sequenceLength ?? 0) - responseSequence.length);
+  const sequenceHint = boxesLeft === 0
+    ? "לא נותרו משבצות לבחירה ברצף"
+    : boxesLeft === 1
+      ? "נותרה משבצת אחת לבחירה ברצף"
+      : `נותרו ${boxesLeft} משבצות לבחירה ברצף`;
+
   if (sessionError || error) {
     return (
       <section className="panel error-card">
@@ -237,6 +244,9 @@ export function DistractorClient({ studySlug }: DistractorClientProps) {
                   : instructionText.study.distractor.nextSequenceButton}
               </EditableContentText>
             </button>
+            {trial && mode !== "ready" && remainingMs > 0 && (
+              <span className="corsi-hint" role="tooltip" dir="rtl">{sequenceHint}</span>
+            )}
           </div>
           <div className="trial-header">
             <span className="countdown">{remainingLabel}</span>

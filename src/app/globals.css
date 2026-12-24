@@ -781,7 +781,29 @@ select {
 }
 
 .corsi-actions {
+  position: relative;
   margin-top: auto;
+}
+
+.corsi-hint {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  width: max-content;
+  max-width: min(85vw, 18rem);
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #203047;
+  color: white;
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.corsi-actions > button:disabled:hover + .corsi-hint {
+  display: block;
 }
 
 .corsi-bottom-actions {
