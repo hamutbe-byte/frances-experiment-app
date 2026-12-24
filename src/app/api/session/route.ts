@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import { createSession } from "@/lib/store";
 import { issueOwnerCookie } from "@/lib/session-access";
+import { nvltSessionPath, productionRequiresNvlt } from "@/lib/nvlt-gate";
 import type { CreateSessionInput } from "@/lib/types";
 
 export async function POST(request: Request) {
@@ -11,6 +12,7 @@ export async function POST(request: Request) {
     if (!body?.studySlug || !body?.device) {
       return new NextResponse("Invalid session payload.", { status: 400 });
     }
+    if (productionRequiresNvlt() && !body.questionnaire) return new NextResponse("Questionnaire required", { status: 400 });
 
     const key = request.headers.get("x-frances-creation-key");
     if (key && !/^[a-f0-9]{32}$/i.test(key)) return new NextResponse("Invalid creation key", { status: 400 });
@@ -23,7 +25,7 @@ export async function POST(request: Request) {
         automatedTest: request.headers.get("x-frances-automated-test") === "participant-bot"
       }
     }, id);
-    const response = NextResponse.json(result);
+    const response = NextResponse.json(productionRequiresNvlt() ? { ...result, nextPath: nvltSessionPath(result.session.studySlug, result.session.id) } : result);
     issueOwnerCookie(response, result.session.id);
     return response;
   } catch (error) {

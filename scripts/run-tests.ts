@@ -5,6 +5,8 @@ import path from "node:path";
 import { read, utils } from "xlsx";
 
 import { POST as createSessionPost } from "@/app/api/session/route";
+import { POST as updateSessionPost } from "@/app/api/session/[id]/route";
+import { POST as submitNvltPost } from "@/app/api/session/[id]/nvlt/route";
 import { DELETE as adminContentDelete, GET as adminContentGet, POST as adminContentPost } from "@/app/api/admin/content/route";
 import { POST as submitComprehensionPost } from "@/app/api/session/[id]/comprehension/route";
 import { POST as submitDistractorPost } from "@/app/api/session/[id]/distractor/route";
@@ -41,7 +43,8 @@ import {
   saveRecallResponse,
   saveRecognitionResponse
 } from "@/lib/store";
-import { getAllNvltLevels, getConfiguredNvltLevelIds } from "@/lib/nvlt";
+import { getAllNvltLevels, getConfiguredNvltLevelIds, getConfiguredNvltLevels } from "@/lib/nvlt";
+import { hasCompletedNvlt } from "@/lib/nvlt-gate";
 import { getStudyOrThrow } from "@/lib/study";
 import type { ParticipantLanguageProfileInput, ParticipantQuestionnaireInput, ParticipantSession } from "@/lib/types";
 
@@ -1104,6 +1107,51 @@ async function main() {
     assert.equal(wideResponse.status, 200);
     assert.match(wideResponse.headers.get("Content-Disposition") ?? "", /frances-wide\.csv/);
     assert.match(await wideResponse.text(), /questionnaire_language_04_language/);
+  });
+
+  await run("production requires sequential NVLT completion before any post-NVLT write", async () => {
+    setIsolatedStoreDir("production-nvlt-gate");
+    const previous = process.env.VERCEL_ENV;
+    process.env.VERCEL_ENV = "production";
+    try {
+      const url = "http://localhost:3000/api/session";
+      const request = (path: string, data: unknown) => new Request(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      assert.equal((await createSessionPost(request("", { studySlug: "frances-2020", device: sampleDevice() }))).status, 400);
+      const created = await createSessionPost(request("", { studySlug: "frances-2020", device: sampleDevice(), questionnaire: sampleQuestionnaire() }));
+      assert.equal(created.status, 200);
+      const result = await created.json();
+      const id = result.session.id as string;
+      assert.equal(new URL(result.nextPath, url).pathname, "/nvlt");
+      const params = { params: Promise.resolve({ id }) };
+      const learn = { trialIndex: 1, answer: "yes", responseTimeMs: 50 };
+      const rejectWrites = async () => {
+        for (const status of ["learning", "distractor", "recall", "matching"]) assert.equal((await updateSessionPost(request(`/${id}`, { status }), params)).status, 409);
+        for (const [handler, phase, payload] of [
+          [submitComprehensionPost, "comprehension", learn], [submitDistractorPost, "distractor", {}],
+          [submitRecallPost, "recall", {}], [submitRecognitionPost, "recognition", {}], [submitMatchingPost, "matching", {}]
+        ] as const) assert.equal((await handler(request(`/${id}/${phase}`, payload), params)).status, 409);
+        assert.equal(getSessionBundle(id)?.session.status, "created");
+        assert.equal(getSessionBundle(id)?.comprehension.length, 0);
+      };
+      await rejectWrites();
+      const rows = getConfiguredNvltLevels().flatMap(level => level.questions.map(q => ({ level: level.id, order: q.order, durationMs: 100, selections: q.prompts.map(() => null) })));
+      const submit = (next: number) => submitNvltPost(request(`/${id}/nvlt?nextQuestionIndex=${next}`, rows), params);
+      assert.equal((await submit(rows.length)).status, 409);
+      assert.equal((await submit(1)).status, 200);
+      assert.equal(getSessionBundle(id)?.questionnaire?.nvlt?.nextQuestionIndex, 1);
+      await rejectWrites();
+      assert.equal((await submit(rows.length)).status, 409);
+      for (let i = 2; i <= rows.length; i++) assert.equal((await submit(i)).status, 200);
+      assert.ok(hasCompletedNvlt(getSessionBundle(id)?.questionnaire));
+      const saved = getSessionBundle(id)?.questionnaire?.nvlt;
+      assert.equal((await submit(1)).status, 200);
+      assert.deepEqual(getSessionBundle(id)?.questionnaire?.nvlt, saved);
+      assert.equal((await submitComprehensionPost(request(`/${id}/comprehension`, learn), params)).status, 200);
+      assert.equal(getSessionBundle(id)?.comprehension.length, 1);
+    } finally {
+      if (previous === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = previous;
+    }
   });
 
   await run("admin list pages are dynamic so session counts stay fresh", () => {

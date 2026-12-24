@@ -1,4 +1,5 @@
 import { ownsSession } from "@/lib/session-access";
+import { NvltRequiredError } from "@/lib/nvlt-gate";
 import { getConfiguredNvltLevels, getNvltMetadata } from "@/lib/nvlt";
 import { saveNvlt } from "@/lib/store";
 import type { ParticipantQuestionnaire } from "@/lib/types";
@@ -29,7 +30,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       questions: rows.map(({ level, order, selections, durationMs }) => ({ level, order, selections, durationMs }))
     });
     return Response.json({ ok: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof NvltRequiredError) return new Response(error.message, { status: 409 });
     return new Response("NVLT save failed", { status: 500 });
   }
 }

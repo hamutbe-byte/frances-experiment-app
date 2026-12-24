@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { resumePath } from "@/lib/resume-path";
+import { hasCompletedNvlt, nvltSessionPath } from "@/lib/nvlt-gate";
 
 import {
   clearCachedSessionBundle,
@@ -54,8 +55,10 @@ export function useStudySessionBundle({
     const directEntry = process.env.NEXT_PUBLIC_ENABLE_DEV_TOOLS !== "true" &&
       !!navigation && new URL(navigation.name).pathname === window.location.pathname;
     const cachedBundle = directEntry ? null : getCachedSessionBundle<SessionBundle>(studySlug, resolvedSessionId);
+    const requireNvlt = process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true";
+    const usableCache = cachedBundle && (!requireNvlt || cachedBundle.session.status === "complete" || hasCompletedNvlt(cachedBundle.questionnaire));
     setError(null);
-    if (cachedBundle) {
+    if (usableCache) {
       setBundle(cachedBundle);
       setIsResolvingSession(false);
     } else {
@@ -67,6 +70,10 @@ export function useStudySessionBundle({
     void getSessionBundleRequest(resolvedSessionId)
       .then((result) => {
         if (!cancelled) {
+          if (requireNvlt && result.session.status !== "complete" && !hasCompletedNvlt(result.questionnaire)) {
+            location.replace(result.questionnaire ? nvltSessionPath(studySlug, resolvedSessionId) : `/study/${studySlug}/start?session=${encodeURIComponent(resolvedSessionId)}`);
+            return;
+          }
           if (directEntry && result.questionnaire) {
             const target = resumePath(result);
             if (new URL(target, location.origin).pathname !== location.pathname) {
@@ -76,13 +83,18 @@ export function useStudySessionBundle({
           }
           setBundle(result);
           setIsResolvingSession(false);
+          if (requireNvlt && !directEntry && result.session.status !== "complete") {
+            void updateSessionStatusRequest(resolvedSessionId, stage).catch(caughtError => {
+              if (!cancelled && !usableCache) setError(caughtError instanceof Error ? caughtError.message : stageErrorMessage);
+            });
+          }
         }
       })
       .catch((caughtError) => {
         const message = caughtError instanceof Error ? caughtError.message : loadErrorMessage;
         const isMissingSession = message.toLowerCase().includes("not found");
 
-        if (!cancelled && !cachedBundle) {
+        if (!cancelled && !usableCache) {
           if (isMissingSession && process.env.NEXT_PUBLIC_ENABLE_DEV_TOOLS === "true") {
             clearCurrentSessionId(studySlug);
             clearCachedSessionBundle(studySlug, resolvedSessionId);
@@ -95,12 +107,12 @@ export function useStudySessionBundle({
         }
       })
       .finally(() => {
-        if (!cancelled && cachedBundle) {
+        if (!cancelled && usableCache) {
           setIsResolvingSession(false);
         }
       });
 
-    if (!directEntry) void updateSessionStatusRequest(resolvedSessionId, stage).catch((caughtError) => {
+    if (!requireNvlt && !directEntry) void updateSessionStatusRequest(resolvedSessionId, stage).catch((caughtError) => {
       if (!cancelled && !cachedBundle) {
         setError(caughtError instanceof Error ? caughtError.message : stageErrorMessage);
       }

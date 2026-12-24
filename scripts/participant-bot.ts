@@ -6,6 +6,7 @@ import { chromium, expect, type Browser, type Locator, type Page } from "@playwr
 import { createClient } from "@supabase/supabase-js";
 
 import { getCorsiTrial, getExpectedCorsiResponse } from "@/lib/corsi";
+import { getConfiguredNvltLevels } from "@/lib/nvlt";
 import { getStudyOrThrow } from "@/lib/study";
 import type { SessionBundle } from "@/lib/types";
 
@@ -55,9 +56,36 @@ const debug = process.env.PARTICIPANT_DEBUG === "true";
 const checkTelemetry = process.env.PARTICIPANT_CHECK_TELEMETRY === "true";
 const checkNvlt = process.env.PARTICIPANT_CHECK_NVLT === "true";
 const checkResume = process.env.PARTICIPANT_CHECK_RESUME === "true";
+const checkNvltGate = process.env.PARTICIPANT_CHECK_NVLT_GATE === "true";
 const checkAdminRecovery = process.env.PARTICIPANT_CHECK_ADMIN_RECOVERY === "true";
 const recoveryBrowsers: Browser[] = [];
 let recoveryCreationRequests = 0;
+
+async function verifyNvltGate(page: Page, id: string, progress: number) {
+  const endpoint = appUrl(`/api/session/${id}`);
+  const before = await waitForSessionBundle(id, { comprehension: 0, distractor: 0, recall: 0, recognition: 0, matching: 0, status: "created" });
+  for (const stage of ["learning", "distractor", "recall", "matching"]) {
+    assert.equal((await page.request.post(endpoint, { data: { status: stage } })).status(), 409);
+  }
+  const attempted = [
+    ["comprehension", { trialIndex: 1, answer: "yes", responseTimeMs: 100 }],
+    ["distractor", { trialIndex: 1, direction: "forward", sequenceLength: 2, shownSequence: [0, 4], responseSequence: [0, 4], responseTimeMs: 100 }],
+    ["recall", { promptIndex: 1, text: "test", firstKeystrokeLatencyMs: 10, totalResponseTimeMs: 100, editCount: 1, pasted: false, pasteCount: 0 }],
+    ["recognition", { promptIndex: 1, selectedOptionIndex: 1, responseTimeMs: 100 }],
+    ["matching", { trialIndex: 1, answer: "yes", responseTimeMs: 100 }]
+  ] as const;
+  for (const [phase, data] of attempted) assert.equal((await page.request.post(`${endpoint}/${phase}`, { data })).status(), 409);
+  const fake = getConfiguredNvltLevels().flatMap(level => level.questions.map(q => ({ level: level.id, order: q.order, durationMs: 1000, selections: q.prompts.map(() => null) })));
+  assert.equal((await page.request.post(`${endpoint}/nvlt?nextQuestionIndex=${fake.length}`, { data: fake })).status(), 409);
+  for (const path of ["learn/1", "distractor", "recall/1", "matching"]) {
+    await page.goto(appUrl(`/study/${studySlug}/${path}?session=${id}`), { waitUntil: "commit" });
+    await page.waitForURL(url => url.pathname === "/nvlt" && url.searchParams.get("session") === id);
+  }
+  const after = await waitForSessionBundle(id, { comprehension: 0, distractor: 0, recall: 0, recognition: 0, matching: 0, status: "created" });
+  assert.deepEqual(after.questionnaire?.nvlt, before.questionnaire?.nvlt);
+  assert.equal(after.questionnaire?.nvlt?.nextQuestionIndex ?? 0, progress);
+  log(`NVLT gate: at checkpoint ${progress}, direct routes, phase updates, response writes and skipped final NVLT submission were rejected; progress preserved.`);
+}
 
 async function recoverInNewBrowser(page: Page, sessionId: string) {
   const before = await waitForSessionBundle(sessionId, { comprehension: 15 });
@@ -603,7 +631,7 @@ async function main() {
   }
 
   try {
-    const startUrl = appUrl(checkNvlt ? "/" : `/study/${studySlug}/start`);
+    const startUrl = appUrl(checkNvltGate ? `/study/${studySlug}/start?next=${encodeURIComponent(`/study/${studySlug}/learn/1`)}` : checkNvlt ? "/" : `/study/${studySlug}/start`);
     log(`Opening participant flow at ${startUrl}`);
     await page.goto(startUrl, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle");
@@ -616,11 +644,23 @@ async function main() {
 
     page = await fillQuestionnaire(page);
     if (checkNvlt) {
+      if (checkNvltGate) {
+        await page.waitForURL(url => url.pathname === "/nvlt" && url.searchParams.has("session"));
+        const id = new URL(page.url()).searchParams.get("session")!;
+        log(`NVLT-gate session id: ${id}`);
+        await verifyNvltGate(page, id, 0);
+      }
       await page.locator(".nvlt-example-actions button").click();
       for (const [index, selections] of nvltSelections.entries()) {
         const inputs = page.locator("input.nvlt-number-input");
         for (const [i, value] of [...selections].entries()) await inputs.nth(i).fill(value);
         await page.locator(".nvlt-bottom-controls button").last().click();
+        if (checkNvltGate && index === 1) {
+          const id = new URL(page.url()).searchParams.get("session")!;
+          await expect(page.locator(".nvlt-page-title")).toContainText("3");
+          await verifyNvltGate(page, id, 2);
+          await expect(page.locator(".nvlt-page-title")).toContainText("3");
+        }
         if (checkResume && index === 1) {
           const id = new URL(page.url()).searchParams.get("session");
           assert.ok(id);

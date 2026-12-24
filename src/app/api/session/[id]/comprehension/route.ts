@@ -1,4 +1,5 @@
 import { ownsSession } from "@/lib/session-access";
+import { NvltRequiredError } from "@/lib/nvlt-gate";
 import { NextResponse } from "next/server";
 
 import { saveComprehensionResponse } from "@/lib/store";
@@ -27,6 +28,7 @@ export async function POST(request: Request, { params }: Params) {
       completed: result.completed
     });
   } catch (error) {
+    if (error instanceof NvltRequiredError) return new Response(error.message, { status: 409 });
     const message = error instanceof Error ? error.message : "Failed to save comprehension response.";
     return new NextResponse(message, { status: 500 });
   }

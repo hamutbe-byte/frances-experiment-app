@@ -1,5 +1,6 @@
 import { getStudyOrThrow } from "@/lib/study";
 import { appendQueryParams, buildStudyPathWithSession } from "@/lib/study-paths";
+import { hasCompletedNvlt, nvltSessionPath } from "@/lib/nvlt-gate";
 import type { SessionBundle } from "@/lib/types";
 
 export function resumePath(bundle: SessionBundle) {
@@ -8,6 +9,7 @@ export function resumePath(bundle: SessionBundle) {
   const path = (phase: string) => buildStudyPathWithSession(session.studySlug, phase, session.id);
   if (session.status === "complete") return path("matching");
   if (!questionnaire) return path("start");
+  if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && !hasCompletedNvlt(questionnaire)) return nvltSessionPath(session.studySlug, session.id);
   if ((!questionnaire.nvlt || questionnaire.nvlt.nextQuestionIndex !== undefined) && session.status === "created") {
     return appendQueryParams("/nvlt", { session: session.id, next: path("learn/1") });
   }

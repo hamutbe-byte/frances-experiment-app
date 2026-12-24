@@ -1,4 +1,5 @@
 import { ownsSession } from "@/lib/session-access";
+import { NvltRequiredError } from "@/lib/nvlt-gate";
 import { after, NextResponse } from "next/server";
 import { syncCompletedSession } from "@/lib/sheets";
 
@@ -32,6 +33,7 @@ export async function POST(request: Request, { params }: Params) {
       completed: result.completed
     });
   } catch (error) {
+    if (error instanceof NvltRequiredError) return new Response(error.message, { status: 409 });
     const message = error instanceof Error ? error.message : "Failed to save matching response.";
     return new NextResponse(message, { status: 500 });
   }

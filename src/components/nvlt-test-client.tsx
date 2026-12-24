@@ -7,7 +7,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useResolvedContent } from "@/components/content-provider";
 import { EditableContentText } from "@/components/editable-content-text";
 import { formatContent } from "@/lib/content";
-import { getSessionBundleRequest } from "@/lib/session-client";
+import { getSessionBundleRequest, buildStudyPathWithSession } from "@/lib/session-client";
+import { getDefaultStudySlug } from "@/lib/study";
+import { hasCompletedNvlt } from "@/lib/nvlt-gate";
+import { resumePath } from "@/lib/resume-path";
 import type { NvltLevel, NvltQuestion } from "@/lib/nvlt";
 
 interface NvltTestClientProps {
@@ -60,10 +63,17 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     } catch { /* Invalid draft. */ }
     enteredAt.current = performance.now();
     const id = searchParams.get("session");
-    if (!localStorage.getItem(draftKey) && id) {
+    if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && !id) return;
+    const localDraftExists = Boolean(localStorage.getItem(draftKey));
+    if (id && (!localDraftExists || process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true")) {
       void getSessionBundleRequest(id).then(bundle => {
+        if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && (bundle.session.status === "complete" || hasCompletedNvlt(bundle.questionnaire))) {
+          localStorage.removeItem(draftKey);
+          router.replace(resumePath(bundle));
+          return;
+        }
         const nvlt = bundle.questionnaire?.nvlt;
-        if (nvlt?.nextQuestionIndex !== undefined) {
+        if (!localDraftExists && nvlt?.nextQuestionIndex !== undefined) {
           const saved: AnswerMap = {};
           nvlt.questions.forEach(row => row.selections.forEach((value, j) => {
             if (value !== null) saved[makeAnswerKey(row.level, row.order, j)] = value - 1;
@@ -100,7 +110,8 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     );
   }
 
-  const nextPath = searchParams.get("next");
+  const nextPath = process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && searchParams.get("session")
+    ? buildStudyPathWithSession(getDefaultStudySlug(), "learn/1", searchParams.get("session")!) : searchParams.get("next");
   const isLastQuestion = !showingExample && questionIndex >= questions.length - 1;
 
   function recordTime() {
@@ -115,6 +126,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     recordTime();
     const session = searchParams.get("session");
     if (!session) {
+      if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true") return;
       if (!isLastQuestion) setQuestionIndex(questionIndex + 1);
       else if (nextPath) router.push(nextPath);
       return;

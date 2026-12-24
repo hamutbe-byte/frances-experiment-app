@@ -138,6 +138,9 @@ export async function replayPendingAnswers(sessionId: string) {
     if (!body) continue;
     const url = key.slice("frances-pending:".length, key.length - body.length - 1);
     await durableAnswerFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body }).then(response => {
+      // A participant who started before the NVLT gate may have an older pending
+      // answer. Keep it queued until NVLT is saved, but allow the resume GET.
+      if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && response.status === 409) return;
       if (!response.ok) throw new Error("Pending answer could not be saved");
     });
   }

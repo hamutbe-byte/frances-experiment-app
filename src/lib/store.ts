@@ -13,6 +13,7 @@ import {
   getStudyOrThrow
 } from "@/lib/study";
 import { buildStudyPathWithSession } from "@/lib/study-paths";
+import { assertNvltCompleted, mergeNvltCheckpoint, productionRequiresNvlt } from "@/lib/nvlt-gate";
 import type {
   ClientEvent,
   ComprehensionResponse,
@@ -498,6 +499,8 @@ function listSessionBundlesLocal(): SessionBundle[] {
 
 function updateSessionStatusLocal(sessionId: string, status: SessionStage) {
   return updateBundle(sessionId, (bundle) => {
+    if (productionRequiresNvlt() && bundle.session.status === "complete") return;
+    assertNvltCompleted(bundle.questionnaire);
     bundle.session.status = status;
     bundle.session.updatedAt = nowIso();
     if (status === "complete") {
@@ -523,6 +526,7 @@ function saveComprehensionResponseLocal(sessionId: string, input: ComprehensionI
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const study = getStudyOrThrow(bundle.session.studySlug);
   const trial = getLearningTrialOrThrow(study.slug, bundle.session.versionId, input.trialIndex);
@@ -569,6 +573,7 @@ function saveRecallResponseLocal(sessionId: string, input: RecallInput) {
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const prompt = getRecallPromptOrThrow(bundle.session.studySlug, input.promptIndex);
   const existing = bundle.recall.find((entry) => entry.promptIndex === input.promptIndex);
@@ -612,6 +617,7 @@ function saveDistractorResponseLocal(sessionId: string, input: DistractorInput) 
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const existing = bundle.distractor.find((entry) => entry.trialIndex === input.trialIndex);
   if (existing) {
@@ -652,6 +658,7 @@ function saveRecognitionResponseLocal(sessionId: string, input: RecognitionInput
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const study = getStudyOrThrow(bundle.session.studySlug);
   const prompt = getRecallPromptOrThrow(study.slug, input.promptIndex);
@@ -703,6 +710,7 @@ function saveMatchingResponseLocal(sessionId: string, input: MatchingInput) {
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const trial = getMatchingTrialOrThrow(bundle.session.studySlug, input.trialIndex);
   const trialCount = getMatchingTrialCount(bundle.session.studySlug);
@@ -1069,6 +1077,11 @@ async function advanceStage(sessionId: string, status: SessionStage) {
 }
 
 async function updateSessionStatusSupabase(sessionId: string, status: SessionStage) {
+  if (productionRequiresNvlt()) {
+    const { data, error } = await getSupabaseClient().from("sessions").select("questionnaire,status").eq("id", sessionId).single();
+    if (error || !data) throw new Error("Session not found");
+    if (data.status !== "complete") assertNvltCompleted(data.questionnaire);
+  }
   await advanceStage(sessionId, status);
   const bundle = await getSupabaseBundle(sessionId);
   if (!bundle) {
@@ -1111,6 +1124,7 @@ async function saveComprehensionResponseSupabase(sessionId: string, input: Compr
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const study = getStudyOrThrow(bundle.session.studySlug);
   const trial = getLearningTrialOrThrow(study.slug, bundle.session.versionId, input.trialIndex);
@@ -1163,6 +1177,7 @@ async function saveRecallResponseSupabase(sessionId: string, input: RecallInput)
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const prompt = getRecallPromptOrThrow(bundle.session.studySlug, input.promptIndex);
   const existing = bundle.recall.find((entry) => entry.promptIndex === input.promptIndex);
@@ -1213,6 +1228,7 @@ async function saveDistractorResponseSupabase(sessionId: string, input: Distract
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const existing = bundle.distractor.find((entry) => entry.trialIndex === input.trialIndex);
   if (existing) {
@@ -1260,6 +1276,7 @@ async function saveRecognitionResponseSupabase(sessionId: string, input: Recogni
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const study = getStudyOrThrow(bundle.session.studySlug);
   const prompt = getRecallPromptOrThrow(study.slug, input.promptIndex);
@@ -1323,6 +1340,7 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
   if (!bundle) {
     throw new Error(`Session ${sessionId} was not found.`);
   }
+  assertNvltCompleted(bundle.questionnaire);
 
   const trial = getMatchingTrialOrThrow(bundle.session.studySlug, input.trialIndex);
   const trialCount = getMatchingTrialCount(bundle.session.studySlug);
@@ -1394,18 +1412,24 @@ export async function saveNvlt(sessionId: string, nvlt: NonNullable<ParticipantQ
   if (!isSupabaseMode()) {
     updateBundle(sessionId, bundle => {
       if (!bundle.questionnaire || bundle.session.completedAt) throw new Error("No active questionnaire");
-      bundle.questionnaire.nvlt = nvlt;
+      bundle.questionnaire.nvlt = mergeNvltCheckpoint(bundle.questionnaire.nvlt, nvlt);
       bundle.session.updatedAt = nowIso();
     });
     return;
   }
   const db = getSupabaseClient();
-  const { data, error } = await db.from("sessions").select("questionnaire").eq("id", sessionId).single();
-  if (error || !data.questionnaire) throw new Error("Missing questionnaire");
-  const result = await db.from("sessions").update({
-    questionnaire: { ...data.questionnaire, nvlt }, updated_at: nowIso()
-  }).eq("id", sessionId).is("completed_at", null).select("id").single();
-  if (result.error) throw result.error;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data, error } = await db.from("sessions").select("questionnaire,updated_at,completed_at").eq("id", sessionId).single();
+    if (error || !data.questionnaire || data.completed_at) throw new Error("No active questionnaire");
+    const next = mergeNvltCheckpoint(data.questionnaire.nvlt, nvlt);
+    if (next === data.questionnaire.nvlt) return;
+    const result = await db.from("sessions").update({
+      questionnaire: { ...data.questionnaire, nvlt: next }, updated_at: nowIso()
+    }).eq("id", sessionId).eq("updated_at", data.updated_at).is("completed_at", null).select("id");
+    if (result.error) throw result.error;
+    if (result.data.length === 1) return;
+  }
+  throw new Error("NVLT checkpoint changed; retry save");
 }
 
 export function isSupabaseMode() {

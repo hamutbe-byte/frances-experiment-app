@@ -1,4 +1,5 @@
 import { ownsSession } from "@/lib/session-access";
+import { NvltRequiredError } from "@/lib/nvlt-gate";
 import { NextResponse } from "next/server";
 
 import { getSessionBundle, updateSessionStatus } from "@/lib/store";
@@ -35,6 +36,7 @@ export async function POST(request: Request, { params }: Params) {
     const bundle = await updateSessionStatus(id, body.status);
     return NextResponse.json(bundle);
   } catch (error) {
+    if (error instanceof NvltRequiredError) return new Response(error.message, { status: 409 });
     const message = error instanceof Error ? error.message : "Failed to update session.";
     return new NextResponse(message, { status: 500 });
   }

@@ -549,7 +549,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
       const result = await createSessionRequest(studySlug, getDeviceSnapshot(), buildQuestionnairePayload());
       saveCurrentSessionId(studySlug, result.session.id);
       localStorage.removeItem(draftKey);
-      const nextPath = searchParams.get("next") ?? result.nextPath;
+      const nextPath = process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" ? result.nextPath : searchParams.get("next") ?? result.nextPath;
       startTransition(() => {
         router.push(nextPath.startsWith("/nvlt?") ? appendSessionToPath(nextPath, result.session.id) : nextPath);
       });

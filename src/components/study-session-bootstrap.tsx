@@ -83,6 +83,14 @@ export function StudySessionBootstrap({ studySlug }: StudySessionBootstrapProps)
       return;
     }
 
+    if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true") {
+      const id = currentSessionId ?? storedSessionId;
+      if (!id) router.replace(`/study/${studySlug}/start`);
+      else if (!currentSessionId) router.replace(appendSessionToPath(currentPath, id));
+      else saveCurrentSessionId(studySlug, id);
+      return;
+    }
+
     if (currentSessionId) {
       if (getCurrentSessionId(studySlug) !== currentSessionId) {
         saveCurrentSessionId(studySlug, currentSessionId);

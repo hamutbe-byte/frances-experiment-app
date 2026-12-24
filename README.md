@@ -230,3 +230,7 @@ Run the recovery scenario with `PARTICIPANT_CHECK_RESUME=true` and `PARTICIPANT_
 ### Wide CSV export
 
 Use **Wide CSV (one row per session)** on the authenticated admin overview or session list (`/admin/export?format=csv&type=wide`). Each row has a session ID, metadata, separate questionnaire answers, five ranked/percentage slots, four language profiles (more if present in historical data), NVLT selections and times, individual learning/distractor/recall/recognition/matching results, and flattened telemetry. Item columns use canonical trial/prompt indexes; presentation-position columns preserve randomized order. Empty cells mean no saved value, not zero or false. Legacy email is excluded. The summary, long responses CSV and JSON exports remain available. Distractor and individual telemetry columns expand to the maximum observed in the exported sessions.
+
+### Production NVLT requirement
+
+On Vercel Production, submitting the questionnaire always routes to NVLT, regardless of the incoming study URL. Later phase routes and write endpoints require all NVLT pages to have been saved sequentially. Blank individual selections remain valid answers. Completed NVLT records cannot be downgraded by late checkpoints. Existing completed sessions are not rewritten. Local development remains unrestricted. Use `PARTICIPANT_CHECK_NVLT=true` with `PARTICIPANT_CHECK_NVLT_GATE=true` to exercise direct-route, direct-API, and premature-completion rejection before continuing through the normal experiment.
