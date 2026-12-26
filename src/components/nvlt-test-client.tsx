@@ -11,6 +11,7 @@ import { getSessionBundleRequest, buildStudyPathWithSession } from "@/lib/sessio
 import { getDefaultStudySlug } from "@/lib/study";
 import { hasCompletedNvlt } from "@/lib/nvlt-gate";
 import { resumePath } from "@/lib/resume-path";
+import { enqueueNvltCheckpoint, flushNvltCheckpoints } from "@/lib/nvlt-checkpoint-queue";
 import type { NvltLevel, NvltQuestion } from "@/lib/nvlt";
 import type { ParticipantQuestionnaire } from "@/lib/types";
 
@@ -53,6 +54,7 @@ export function NvltTestClient({ levels, followUp = false }: NvltTestClientProps
   const enteredAt = useRef(0);
   const durations = useRef<number[]>([]);
   const draftKey = `frances-nvlt-${followUp ? "follow-up-" : ""}draft:${searchParams.get("session") ?? "preview"}`;
+  const pendingKey = `${draftKey}:pending`;
   const [restored, setRestored] = useState(false);
   const [finished, setFinished] = useState(false);
   useEffect(() => {
@@ -68,7 +70,7 @@ export function NvltTestClient({ levels, followUp = false }: NvltTestClientProps
     const id = searchParams.get("session");
     if (followUp) {
       if (!id) { setFailed(true); return; }
-      void fetch(`/api/session/${encodeURIComponent(id)}/nvlt-follow-up`, { cache: "no-store" }).then(async response => {
+      void flushNvltCheckpoints(localStorage, pendingKey).then(() => fetch(`/api/session/${encodeURIComponent(id)}/nvlt-follow-up`, { cache: "no-store" })).then(async response => {
         if (!response.ok) throw new Error("Invalid follow-up link");
         const state = await response.json() as { nvlt: ParticipantQuestionnaire["nvlt"]; completed: boolean };
         if (state.completed) { localStorage.removeItem(draftKey); setFinished(true); return; }
@@ -84,7 +86,7 @@ export function NvltTestClient({ levels, followUp = false }: NvltTestClientProps
     if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && !id) return;
     const localDraftExists = Boolean(localStorage.getItem(draftKey));
     if (id && (!localDraftExists || process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true")) {
-      void getSessionBundleRequest(id).then(bundle => {
+      void flushNvltCheckpoints(localStorage, pendingKey).then(() => getSessionBundleRequest(id)).then(bundle => {
         if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && (bundle.session.status === "complete" || hasCompletedNvlt(bundle.questionnaire))) {
           localStorage.removeItem(draftKey);
           router.replace(resumePath(bundle));
@@ -151,27 +153,26 @@ export function NvltTestClient({ levels, followUp = false }: NvltTestClientProps
       else if (nextPath) router.push(nextPath);
       return;
     }
-    setSaving(true);
+    if (isLastQuestion) setSaving(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/session/" + encodeURIComponent(session) + (followUp ? "/nvlt-follow-up" : "/nvlt") + "?nextQuestionIndex=" + (questionIndex + 1), {
-        method: "POST",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(questions.map(({ levelId, question }, i) => ({
+      const url = "/api/session/" + encodeURIComponent(session) + (followUp ? "/nvlt-follow-up" : "/nvlt") + "?nextQuestionIndex=" + (questionIndex + 1);
+      const body = JSON.stringify(questions.map(({ levelId, question }, i) => ({
           level: levelId, order: question.order, durationMs: durations.current[i] ?? 0,
           selections: question.prompts.map((_, j) => {
             const value = answers[makeAnswerKey(levelId, question.order, j)];
             return value === undefined ? null : value + 1;
           })
-        })))
-      });
-      if (!response.ok) throw new Error("Save failed");
+        })));
+      enqueueNvltCheckpoint(localStorage, pendingKey, url, body);
       if (!isLastQuestion) {
+        localStorage.setItem(draftKey, JSON.stringify({ index: questionIndex + 1, answers, durations: durations.current }));
         setQuestionIndex(questionIndex + 1);
-        setSaving(false);
+        void flushNvltCheckpoints(localStorage, pendingKey).catch(() => setFailed(true));
         return;
       }
+      // Do not enter learning (or finish a follow-up) until all pages are durable.
+      await flushNvltCheckpoints(localStorage, pendingKey);
       localStorage.removeItem(draftKey);
       if (followUp) { setFinished(true); setSaving(false); return; }
       if (nextPath) router.push(appendQueryParams(nextPath, { session }));

@@ -63,7 +63,7 @@ let recoveryCreationRequests = 0;
 
 async function verifyNvltGate(page: Page, id: string, progress: number) {
   const endpoint = appUrl(`/api/session/${id}`);
-  const before = await waitForSessionBundle(id, { comprehension: 0, distractor: 0, recall: 0, recognition: 0, matching: 0, status: "created" });
+  const before = await waitForSessionBundle(id, { comprehension: 0, distractor: 0, recall: 0, recognition: 0, matching: 0, status: "created", nvltProgress: progress });
   for (const stage of ["learning", "distractor", "recall", "matching"]) {
     assert.equal((await page.request.post(endpoint, { data: { status: stage } })).status(), 409);
   }
@@ -163,6 +163,7 @@ type BundleExpectation = {
   recognition?: number;
   matching?: number;
   status?: SessionBundle["session"]["status"];
+  nvltProgress?: number;
 };
 
 function log(message: string) {
@@ -206,6 +207,10 @@ async function waitForSessionBundle(sessionId: string, expectation: BundleExpect
 
   while (Date.now() - startedAt < waitTimeoutMs) {
     const bundle = await fetchJson<SessionBundle>(`/api/session/${sessionId}`);
+    if (expectation.nvltProgress !== undefined && (bundle.questionnaire?.nvlt?.nextQuestionIndex ?? 0) !== expectation.nvltProgress) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      continue;
+    }
 
     if (expectation.questionnaire && !bundle.questionnaire) {
       await new Promise((resolve) => setTimeout(resolve, 250));

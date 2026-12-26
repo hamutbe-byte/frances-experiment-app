@@ -2,6 +2,7 @@ import { JWT } from "google-auth-library";
 import { randomUUID } from "node:crypto";
 import { composeBundleFromRows, getSupabaseClient } from "@/lib/store";
 import { bundlesToWideRows } from "@/lib/wide-csv";
+import { getStudy } from "@/lib/study";
 import type { SessionBundle } from "@/lib/types";
 
 const questionnaire = [
@@ -46,10 +47,13 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
   const tabs = [{ title: prefix + "Participants", rows: participants }];
   phases.forEach(([name, , fields], i) => {
     const columns = fields.split(" ");
-    const rows: unknown[][] = [[...common, ...columns]];
+    const rows: unknown[][] = [[...common, ...columns, ...(name === "Matching" ? ["display_word"] : [])]];
     for (const response of responses[i]) {
       const base = flags.get(response.session_id);
-      if (base) rows.push([...base, ...columns.map(k => response[k])]);
+      if (base) {
+        const trial = name === "Matching" ? getStudy(String(base[3]))?.matchingTrials.find(t => t.trialIndex === response.trial_index && t.pictureId === response.picture_id) : undefined;
+        rows.push([...base, ...columns.map(k => response[k]), ...(name === "Matching" ? [trial?.displayWord] : [])]);
+      }
     }
     tabs.push({ title: prefix + name, rows });
   });
@@ -156,7 +160,7 @@ export function alignSessionTab(tab: Tab, existingHeader: unknown[]): Tab {
   return { title: tab.title, rows: [header, ...tab.rows.slice(1).map(row => header.map(key => row[positions.get(key) ?? -1]))] };
 }
 
-export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sessionId: string) {
+export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sessionId: string, appendOnly = false) {
   const requests: unknown[] = [];
   const { sheetId } = grid;
   const extra = tab.rows[0].length - grid.gridProperties.columnCount;
@@ -171,7 +175,7 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
     const rowIndex = i === 0 ? 0 : positions.get(key(row));
     const values = row.map(cell);
     if (rowIndex === undefined) append.push({ values });
-    else requests.push({ updateCells: {
+    else if (!appendOnly || i === 0) requests.push({ updateCells: {
       start: { sheetId, rowIndex, columnIndex: 0 }, fields: "userEnteredValue", rows: [{ values }]
     } });
   }
@@ -179,7 +183,7 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
   return requests;
 }
 
-export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], canonicalHeader: unknown[], existingHeader: unknown[], nvltOnly = false) {
+export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], canonicalHeader: unknown[], existingHeader: unknown[], nvltOnly = false, telemetryOnly = false) {
   const { sheetId } = grid;
   const requests: unknown[] = [];
   const header = tab.rows[0];
@@ -194,7 +198,7 @@ export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], can
   });
   const personal = new Set(["firstName", "lastName", "dateOfBirth", "usaImmigrationDate"]);
   const columns = header.flatMap((name, i) => canonicalHeader.includes(name) &&
-    (nvltOnly ? name === "nvlt" || String(name).startsWith("nvlt_") : tab.title === prefix + "Wide" || personal.has(String(name)) || !existingHeader.includes(name)) ? [i] : []);
+    (telemetryOnly ? String(name).startsWith("telemetry_") : nvltOnly ? name === "nvlt" || String(name).startsWith("nvlt_") : tab.title === prefix + "Wide" || personal.has(String(name)) || !existingHeader.includes(name)) ? [i] : []);
   const groups: number[][] = [];
   for (const index of columns) {
     const previous = groups.at(-1);
@@ -246,6 +250,18 @@ export async function syncNvltFollowUp(sessionId: string) {
   console.error("NVLT follow-up export failed; retry the protected export.");
 }
 
+export async function syncLateTelemetry(sessionId: string) {
+  for (const delay of [0, 1500, 5000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try {
+      const counts = await syncSheets(sessionId, false, false, true);
+      console.info("Late telemetry export verified", counts);
+      return;
+    } catch { /* Avoid exposing research data in logs. */ }
+  }
+  console.error("Late telemetry export failed; retry the protected export.");
+}
+
 const lockId = 2110222020;
 const lockKey = "frances_export_lock";
 
@@ -279,7 +295,7 @@ async function withExportLock<T>(auth: JWT, url: string, work: () => Promise<T>)
   finally { await remove(value).catch(() => console.error("Sheets export lock release failed; expires automatically.")); }
 }
 
-export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false) {
+export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false) {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   if (!id || !/^[\w-]+$/.test(id) || !credentials.client_email || !credentials.private_key) {
@@ -296,9 +312,11 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
   return withExportLock(auth, url, async () => {
   if (sessionId && backfill) throw new Error("Invalid export mode");
   if (nvltOnly && (!sessionId || backfill)) throw new Error("Invalid NVLT export mode");
+  if (telemetryOnly && (!sessionId || backfill || nvltOnly)) throw new Error("Invalid telemetry export mode");
   let tabs = await loadTabs(sessionId);
   if (backfill) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide"].includes(tab.title));
   if (nvltOnly) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide", prefix + "NVLT"].includes(tab.title));
+  if (telemetryOnly) tabs = tabs.filter(tab => [prefix + "Telemetry", prefix + "Wide"].includes(tab.title));
   const canonicalHeaders = new Map(tabs.map(tab => [tab.title, tab.rows[0]]));
   const incremental = Boolean(sessionId || backfill);
   const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({
@@ -347,12 +365,12 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
       } };
       requests.push({ addSheet: { properties: grid } });
     }
-    if (backfill || (nvltOnly && tab.title !== prefix + "NVLT")) {
-      const result = backfillRequests(tab, grid, existingRows.get(tab.title) ?? [], canonicalHeaders.get(tab.title)!, fullHeaders.get(tab.title) ?? [], nvltOnly);
+    if (backfill || (nvltOnly && tab.title !== prefix + "NVLT") || (telemetryOnly && tab.title === prefix + "Wide")) {
+      const result = backfillRequests(tab, grid, existingRows.get(tab.title) ?? [], canonicalHeaders.get(tab.title)!, fullHeaders.get(tab.title) ?? [], nvltOnly, telemetryOnly);
       requests.push(...result.requests);
       backfillVerification.set(tab.title, result.verify);
     } else requests.push(...(sessionId
-      ? sessionRequests(tab, grid, existingRows.get(tab.title) ?? [], sessionId)
+      ? sessionRequests(tab, grid, existingRows.get(tab.title) ?? [], sessionId, telemetryOnly)
       : refreshRequests(tab, grid)));
   }
   await batch(requests);
@@ -373,6 +391,15 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
     }
     const actual = readback.data.valueRanges[i]?.values?.filter((row, index) =>
       !sessionId || index === 0 || row[0] === sessionId);
+    if (telemetryOnly && tab.title === prefix + "Telemetry") {
+      const byEvent = new Map(actual?.slice(1).map(row => [String(row[5]), row]));
+      const same = (value: unknown, actual: unknown) => (value != null && typeof value === "object" ? JSON.stringify(value) : value ?? "") === (actual ?? "");
+      if (actual?.length !== tab.rows.length || tab.rows[0].some((v, c) => !same(v, actual?.[0]?.[c])) ||
+          tab.rows.slice(1).some(row => { const saved = byEvent.get(String(row[5])); return !saved || row.some((v, c) => !same(v, saved[c])); })) {
+        throw new Error("Telemetry readback mismatch");
+      }
+      continue;
+    }
     // Sheets omits trailing empty cells. Compare false and zero without coercion.
     if (actual?.length !== tab.rows.length || tab.rows.some((row, r) =>
       row.some((value, c) => {

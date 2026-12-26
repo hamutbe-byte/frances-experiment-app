@@ -78,6 +78,7 @@ null for skipped prompts and cumulative time per question in ms).
    Email is not exported. The workbook includes identifiable research data, including names and health answers. Keep General access Restricted and share only with authorized researchers.
 
 On a full refresh, reserved tab values are rebuilt from Supabase, including removal of stale bot rows. The refresh refuses to overwrite a non-bot row missing from Supabase. Other tabs are untouched. Completion sync updates or appends the participant by session ID and extends wide columns without rearranging existing values.
+Telemetry received after completion triggers a separate export of the missing events to Frances_Telemetry and updates only telemetry columns in Frances_Wide. Frances_Matching includes `display_word`, looked up from the canonical trial index and picture ID.
 The authenticated admin may backfill the participant and wide tabs without removing any rows with `POST /api/admin/sheets/refresh` and JSON `{ "confirm": "backfill-participant-columns" }`. Existing participant fields other than the newly exposed personal columns are preserved; the wide rows are filled from Supabase. Other tabs are not touched.
 Use separate tabs for analysis. Do not edit the first five headers. A 401 means the
 cron secret is missing, too short or wrong. For 500 check sharing, API enablement,
@@ -234,6 +235,7 @@ Use **Wide CSV (one row per session)** on the authenticated admin overview or se
 ### Production NVLT requirement
 
 On Vercel Production, submitting the questionnaire always routes to NVLT, regardless of the incoming study URL. Later phase routes and write endpoints require all NVLT pages to have been saved sequentially. Blank individual selections remain valid answers. Completed NVLT records cannot be downgraded by late checkpoints. Existing completed sessions are not rewritten. Local development remains unrestricted. Use `PARTICIPANT_CHECK_NVLT=true` with `PARTICIPANT_CHECK_NVLT_GATE=true` to exercise direct-route, direct-API, and premature-completion rejection before continuing through the normal experiment.
+NVLT Next writes the page into a durable browser queue before advancing immediately. The queue submits checkpoints in order and retries on reopening the page; final continuation waits for the whole queue to be acknowledged by the server.
 
 ### NVLT-only follow-up and database table
 

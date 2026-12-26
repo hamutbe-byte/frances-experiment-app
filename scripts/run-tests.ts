@@ -51,6 +51,7 @@ import {
 } from "@/lib/store";
 import { getAllNvltLevels, getConfiguredNvltLevelIds, getConfiguredNvltLevels } from "@/lib/nvlt";
 import { hasCompletedNvlt } from "@/lib/nvlt-gate";
+import { enqueueNvltCheckpoint, flushNvltCheckpoints } from "@/lib/nvlt-checkpoint-queue";
 import { getStudyOrThrow } from "@/lib/study";
 import type { ParticipantLanguageProfileInput, ParticipantQuestionnaireInput, ParticipantSession } from "@/lib/types";
 
@@ -1209,6 +1210,22 @@ async function main() {
     } finally {
       for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
+  });
+
+  await run("NVLT checkpoints are durable, sequential, retryable and flushed before completion", async () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
+    const calls: string[] = [];
+    let fail = true;
+    const send = (async (url: string) => { calls.push(url); if (fail) { fail = false; return new Response(null, { status: 500 }); } return new Response(null, { status: 200 }); }) as typeof fetch;
+    enqueueNvltCheckpoint(storage, "test-checkpoints", "/first", "[]");
+    enqueueNvltCheckpoint(storage, "test-checkpoints", "/second", "[]");
+    await assert.rejects(flushNvltCheckpoints(storage, "test-checkpoints", send));
+    assert.equal(JSON.parse(data.get("test-checkpoints")!).length, 2);
+    enqueueNvltCheckpoint(storage, "test-checkpoints", "/final", "[]");
+    await Promise.all([flushNvltCheckpoints(storage, "test-checkpoints", send), flushNvltCheckpoints(storage, "test-checkpoints", send)]);
+    assert.deepEqual(calls, ["/first", "/first", "/second", "/final"]);
+    assert.equal(data.has("test-checkpoints"), false);
   });
 
   await run("admin list pages are dynamic so session counts stay fresh", () => {

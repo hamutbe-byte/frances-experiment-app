@@ -51,7 +51,7 @@ async function test() {
       recall_prompt_order: [1], matching_trial_order: [1], device: { automatedTest: true, editModeDeployment: false },
       questionnaire: { firstName: "PRIVATE", lastName: "EXAMPLE", email: "hidden@example.invalid", age: 27, submittedAt: "2026-01-01", languageProfiles: [{ language: "עברית" }],
         nvlt: { version: "B", submittedAt: "2026-01-02", followUp: true, questions: [{ level: "1000", order: 1, durationMs: 800, selections: [1, 2, 3] }] } } };
-    const response = { session_id: "test", trial_index: 1, prompt_index: 1, text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
+    const response = { session_id: "test", trial_index: 1, picture_id: "PICTURE_229", prompt_index: 1, text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
       id: 1, created_at: "2026-01-01", stage: "learning", event_type: "resize", payload: { width: 1280 } };
     const rows = !populated ? [] : table === "sessions" ? [session] : [response];
     return Response.json(rows, { headers: { "content-range": "0-0/" + rows.length } });
@@ -124,6 +124,7 @@ async function test() {
   assert.equal(wide[1][wide[0].indexOf("questionnaire_first_name")], "PRIVATE");
   assert.equal(wide[1][wide[0].indexOf("telemetry_event_01_payload_width")], 1280);
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("follow_up")], true);
+  assert.ok(values("Frances_Matching")[1][values("Frances_Matching")[0].indexOf("display_word")]);
   const recall = cells.get("Frances_Recall")[1].values;
   assert.equal(recall[1].userEnteredValue.boolValue, false);
   assert.equal(recall[2].userEnteredValue.boolValue, true);
@@ -148,6 +149,10 @@ async function test() {
   assert.equal(values("Frances_Participants")[1][ageColumn], 99);
   assert.equal(JSON.stringify(cells.get("Frances_Recall")), oldRecall);
   assert.equal(values("Frances_NVLT").length, 2);
+  const unchangedMatching = JSON.stringify(cells.get("Frances_Matching"));
+  await syncSheets("test", false, false, true);
+  assert.equal(JSON.stringify(cells.get("Frances_Matching")), unchangedMatching);
+  assert.equal(values("Frances_Telemetry").length, 2);
   oldParticipant.pop();
   mismatch = true;
   await assert.rejects(syncSheets(), /readback mismatch/);
