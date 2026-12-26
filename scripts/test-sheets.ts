@@ -173,6 +173,12 @@ async function test() {
   assert.equal(questionnaire[1][questionnaire[0].indexOf("age")], 27);
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("duration_seconds")], 0.8);
   const scoredNvlt = values("Frances_NVLT");
+  assert.ok(!scoredNvlt[0].includes("item_key"));
+  const nvltComposite = { title: "Frances_NVLT", rows: [["session_id", "level", "question_order"], ["test", "1000", 1], ["test", "2000", 1]] };
+  const compositeRequests = sessionRequests(nvltComposite, { sheetId: 10, title: nvltComposite.title, gridProperties: { rowCount: 3, columnCount: 3 } }, [nvltComposite.rows[0], ["test", "1000", "1"], ["test", "2000", "1"]], "test") as Record<string, any>[];
+  assert.equal(compositeRequests[1].updateCells.start.rowIndex, 1);
+  assert.equal(compositeRequests[2].updateCells.start.rowIndex, 2);
+  assert.ok(!compositeRequests.some(r => r.appendCells));
   const oldParticipants = participant.map((row: unknown[]) => row.slice(0, -1));
   const oldNvlt = scoredNvlt.map((row: unknown[], i: number) => [...row, ...(i ? [true, true] : ["follow_up", "nvlt_completed"])]);
   const move = planNvltMetadataMove(oldParticipants, oldNvlt, { title: "Frances_Participants", rows: participant }, { sheetId: 1, title: "Frances_Participants", gridProperties: { rowCount: 2, columnCount: oldParticipants[0].length } }, { sheetId: 2, title: "Frances_NVLT", gridProperties: { rowCount: 2, columnCount: oldNvlt[0].length } });

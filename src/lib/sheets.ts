@@ -45,7 +45,8 @@ const metadata = ["status", "created_at", "updated_at", "completed_at", "version
 const secondsHeader = (key: string) => key.replace(/_ms$/, "_seconds");
 const secondsValue = (key: string, value: unknown) => key.endsWith("_ms") && typeof value === "number" ? value / 1000 : value;
 const singleRow = (title: string) => ["Participants", "Questionnaire", "Wide"].some(name => title === prefix + name);
-const responseKey = (title: string) => title === prefix + "Telemetry" ? "id" : title === prefix + "NVLT" ? "item_key" : title === prefix + "Languages" ? "profile_index" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index";
+const responseKeys = (title: string) => singleRow(title) ? [] : title === prefix + "NVLT" ? ["level", "question_order"] : [title === prefix + "Telemetry" ? "id" : title === prefix + "Languages" ? "profile_index" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index"];
+const rowKey = (title: string, row: unknown[], header: unknown[]) => JSON.stringify([row[0], ...responseKeys(title).map(key => row[header.indexOf(key)])].map(value => String(value ?? "")));
 const nvltScoreColumns = ["selection_1_correct", "selection_2_correct", "selection_3_correct"];
 const recallScoreColumns = ["correct"];
 
@@ -93,12 +94,12 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     indexes.map(i => wideHeader[i]),
     ...wideRows.map(row => indexes.map(i => row[i]))
   ] });
-  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", ...nvltScoreColumns]];
+  const nvltRows: unknown[][] = [["session_id", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", ...nvltScoreColumns]];
   for (const bundle of bundles) {
     const nvlt = bundle.questionnaire?.nvlt;
     if (!nvlt) continue;
     for (const q of nvlt.questions.slice(0, nvlt.nextQuestionIndex ?? nvlt.questions.length)) nvltRows.push([
-      bundle.session.id, `${q.level}:${q.order}`, q.level, q.order, q.durationMs / 1000,
+      bundle.session.id, q.level, q.order, q.durationMs / 1000,
       q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt,
       ...scoreNvltSelections(nvlt.version, q.level, q.order, q.selections)
     ]);
@@ -193,7 +194,7 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
   const { sheetId } = grid;
   const extra = tab.rows[0].length - grid.gridProperties.columnCount;
   if (extra > 0) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: extra } });
-  const key = (row: unknown[]) => singleRow(tab.title) ? sessionId : String(row[tab.rows[0].indexOf(responseKey(tab.title))]);
+  const key = (row: unknown[]) => rowKey(tab.title, row, tab.rows[0]);
   const positions = new Map<string, number>();
   current.forEach((row, i) => {
     if (row[0] === sessionId) positions.set(key(row), i);
@@ -380,12 +381,11 @@ export function planScoreBackfill(before: unknown[][], canonical: Tab, grid: Gri
   const nvlt = canonical.title === prefix + "NVLT";
   if (!nvlt && canonical.title !== prefix + "Recall") throw new Error("Unexpected score tab");
   const scoreColumns = nvlt ? nvltScoreColumns : recallScoreColumns;
-  const itemKey = nvlt ? "item_key" : "prompt_index";
   const oldHeader = before[0] ?? [];
   const sourceHeader = canonical.rows[0];
-  const identityColumns = ["session_id", itemKey, ...(nvlt ? ["selection_1", "selection_2", "selection_3"] : ["pseudoword", "text"])];
+  const identityColumns = ["session_id", ...responseKeys(canonical.title), ...(nvlt ? ["selection_1", "selection_2", "selection_3"] : ["pseudoword", "text"])];
   if (new Set(oldHeader).size !== oldHeader.length || identityColumns.some(key => !oldHeader.includes(key))) throw new Error("Unexpected scoring headers");
-  const keyFor = (row: unknown[], header: unknown[]) => JSON.stringify([row[header.indexOf("session_id")], row[header.indexOf(itemKey)]]);
+  const keyFor = (row: unknown[], header: unknown[]) => rowKey(canonical.title, row, header);
   const source = new Map(canonical.rows.slice(1).map(row => [keyFor(row, sourceHeader), row]));
   const seen = new Set<string>();
   const header = [...oldHeader, ...scoreColumns.filter(key => !oldHeader.includes(key))];
@@ -498,6 +498,101 @@ export async function moveNvltMetadata() {
   });
 }
 
+export async function removeNvltItemKey() {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const title = prefix + "NVLT";
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const grid = data.sheets.find(s => s.properties.title === title)?.properties;
+    if (!grid) throw new Error("NVLT sheet not found");
+    const read = async () => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${title}?valueRenderOption=UNFORMATTED_VALUE` })).data.values ?? [];
+    const before = await read();
+    const header = before[0] ?? [];
+    const index = header.indexOf("item_key");
+    if (header[0] !== "session_id" || new Set(header).size !== header.length || responseKeys(title).some(key => !header.includes(key))) throw new Error("Unexpected NVLT headers");
+    const seen = new Set<string>();
+    for (const row of before.slice(1)) {
+      const key = rowKey(title, row, header);
+      if (seen.has(key) || (index >= 0 && row[index] !== `${row[header.indexOf("level")]}:${row[header.indexOf("question_order")]}`)) throw new Error("NVLT item key mismatch");
+      seen.add(key);
+    }
+    if (index < 0) return { questions: before.length - 1, removedColumns: 0 };
+    await batch([{ deleteDimension: { range: { sheetId: grid.sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 } } }]);
+    const after = await read();
+    const expected = before.map(row => row.filter((_, i) => i !== index));
+    if (after.length !== expected.length || after.some((row, r) => Array.from({ length: Math.max(row.length, expected[r].length) }, (_, c) => (row[c] ?? "") !== (expected[r][c] ?? "")).some(Boolean))) throw new Error("NVLT item key removal readback mismatch");
+    return { questions: after.length - 1, removedColumns: 1 };
+  });
+}
+
+const managedTitles = ["Participants", "Questionnaire", "Languages", ...phases.map(([name]) => name), "Wide", "NVLT"].map(name => prefix + name);
+
+async function assertBotSession(sessionId: string) {
+  const { data, error } = await getSupabaseClient().from("sessions").select("id,device").eq("id", sessionId).maybeSingle();
+  if (error || !data || data.device?.automatedTest !== true) throw new Error("Refusing operation on a session not explicitly marked as a bot");
+}
+
+export async function verifyBotSheets(sessionId: string) {
+  await assertBotSession(sessionId);
+  const { auth, url } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const tabs = await loadTabs(sessionId);
+    const { data } = await auth.request<{ valueRanges: { values?: unknown[][] }[] }>({ url: `${url}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${tabs.map(tab => "ranges=" + tab.title).join("&")}` });
+    const counts: Record<string, number> = {};
+    for (const [i, tab] of tabs.entries()) {
+      const actual = data.valueRanges[i]?.values ?? [];
+      const header = actual[0] ?? [];
+      const expectedHeader = tab.rows[0];
+      const rows = actual.slice(1).filter(row => row[0] === sessionId);
+      const byKey = new Map(rows.map(row => [rowKey(tab.title, row, header), row]));
+      if (header[0] !== "session_id" || expectedHeader.some(key => !header.includes(key)) || rows.length !== tab.rows.length - 1 || byKey.size !== rows.length) throw new Error("Bot sheet schema or row count mismatch: " + tab.title);
+      for (const row of tab.rows.slice(1)) {
+        const saved = byKey.get(rowKey(tab.title, row, expectedHeader));
+        if (!saved || row.some((value, j) => {
+          const normalized = value != null && typeof value === "object" ? JSON.stringify(value) : value;
+          return (normalized ?? "") !== (saved[header.indexOf(expectedHeader[j])] ?? "");
+        })) throw new Error("Bot sheet value mismatch: " + tab.title);
+      }
+      counts[tab.title] = rows.length;
+    }
+    return counts;
+  });
+}
+
+export async function cleanupBotRun(sessionId: string) {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    await assertBotSession(sessionId);
+    const db = getSupabaseClient();
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const grids = data.sheets.map(s => s.properties).filter(grid => managedTitles.includes(grid.title));
+    const read = async (title: string) => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${title}?valueRenderOption=FORMULA` })).data.values ?? [];
+    const plans = [];
+    const requests: unknown[] = [];
+    for (const grid of grids) {
+      const before = await read(grid.title);
+      if (before[0]?.[0] !== "session_id") throw new Error("Unexpected cleanup header: " + grid.title);
+      const rows = before.flatMap((row, i) => i > 0 && row[0] === sessionId ? [i] : []);
+      if (grid.title === prefix + "Participants" && rows.some(i => before[i][before[0].indexOf("automated_test")] !== true)) throw new Error("Sheet bot flag mismatch");
+      for (const i of rows.slice().reverse()) requests.push({ deleteDimension: { range: { sheetId: grid.sheetId, dimension: "ROWS", startIndex: i, endIndex: i + 1 } } });
+      plans.push({ title: grid.title, expected: before.filter((_, i) => !rows.includes(i)), removed: rows.length });
+    }
+    // Hold the export lock until the marked session has been removed from both systems.
+    if (requests.length) await batch(requests);
+    for (const plan of plans) {
+      const after = await read(plan.title);
+      if (after.length !== plan.expected.length || after.some((row, r) => Array.from({ length: Math.max(row.length, plan.expected[r].length) }, (_, c) => (row[c] ?? "") !== (plan.expected[r][c] ?? "")).some(Boolean))) throw new Error("Bot cleanup readback mismatch: " + plan.title);
+    }
+    const deleted = await db.from("sessions").delete().eq("id", sessionId).eq("device->>automatedTest", "true").select("id");
+    if (deleted.error || deleted.data?.length !== 1) throw new Error("Bot session deletion failed");
+    for (const table of ["sessions", ...phases.map(([, table]) => table), "nvlt_responses"]) {
+      const result = await db.from(table).select("*", { count: "exact", head: true }).eq(table === "sessions" ? "id" : "session_id", sessionId);
+      if (result.error || result.count !== 0) throw new Error("Bot cleanup database verification failed: " + table);
+    }
+    return { deletedSessions: 1, removedSheetRows: Object.fromEntries(plans.map(plan => [plan.title, plan.removed])) };
+  });
+}
+
 export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false, questionnaireOnly = false) {
   const { auth, url, batch } = sheetsConnection();
   return withExportLock(auth, url, async () => {
@@ -547,7 +642,7 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
     if (headers.data.valueRanges.length !== existing.length * stride ||
       existing.some((tab, i) => {
         const header = headers.data.valueRanges[i * stride].values?.[0] ?? [];
-        return header[0] !== "session_id" || (!singleRow(tab.title) && !header.includes(responseKey(tab.title))) || (incremental && common.slice(1).every(key => header.includes(key)));
+        return header[0] !== "session_id" || responseKeys(tab.title).some(key => !header.includes(key)) || (incremental && common.slice(1).every(key => header.includes(key)));
       })) {
       throw new Error("Unexpected spreadsheet headers");
     }
@@ -559,7 +654,7 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
       // Full refresh replaces only reserved tabs. Fail closed if any row in
       // Sheets is missing from the authoritative database snapshot.
       for (const tab of existing) {
-        const key = (row: unknown[], header: unknown[]) => singleRow(tab.title) ? String(row[0]) : `${row[0]}:${row[header.indexOf(responseKey(tab.title))]}`;
+        const key = (row: unknown[], header: unknown[]) => rowKey(tab.title, row, header);
         const keys = new Set(tab.rows.slice(1).map(row => key(row, tab.rows[0])));
         const oldHeader = fullHeaders.get(tab.title) ?? [];
         const stale = (existingRows.get(tab.title) ?? []).slice(1).some(row => row[0] &&

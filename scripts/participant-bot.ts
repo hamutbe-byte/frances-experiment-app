@@ -7,6 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 
 import { getCorsiTrial, getExpectedCorsiResponse } from "@/lib/corsi";
 import { getConfiguredNvltLevels } from "@/lib/nvlt";
+import { findCountryName } from "@/content/country-options";
 import { getStudyOrThrow } from "@/lib/study";
 import type { SessionBundle } from "@/lib/types";
 
@@ -320,9 +321,9 @@ async function fillQuestionnaire(page: Page) {
   await education.locator('input[type="number"]').fill("16");
   await education.locator('input[name="english-course-level"][value="advanced_b"]').check();
   await education.locator('input[name="academic-english-placement"][value="pre_basic_a"]').check();
-  await sections.nth(8).locator('input[type="search"]').fill("US");
+  await sections.nth(8).locator('input[type="search"]').fill(findCountryName("US")!);
   await sections.nth(9).locator('input[type="number"]').fill("12");
-  await sections.nth(10).locator('input[type="search"]').fill("GB");
+  await sections.nth(10).locator('input[type="search"]').fill(findCountryName("GB")!);
   await sections.nth(10).locator('input[type="number"]').fill("2");
   await sections.locator('input[type="checkbox"]').last().check();
 
@@ -511,6 +512,16 @@ async function verifyDatabase(sessionId: string) {
   }
 
   assert.ok(sessionRow.questionnaire, "Expected questionnaire to be stored in public.sessions.questionnaire.");
+  assert.equal(sessionRow.questionnaire.countryOfBirth, findCountryName("US"));
+  assert.equal(sessionRow.questionnaire.immigrationCountry, findCountryName("GB"));
+  assert.equal(sessionRow.questionnaire.ageAtImmigration, 12);
+  assert.equal(sessionRow.questionnaire.immigrationYears, 2);
+  assert.equal(sessionRow.questionnaire.hasAttentionDisorder, true);
+  assert.equal(sessionRow.questionnaire.languageProfiles.length, 2);
+  assert.equal(sessionRow.questionnaire.languageProfiles[0].language, "ערבית");
+  assert.equal(sessionRow.questionnaire.languageProfiles[1].language, "אנגלית");
+  assert.equal(sessionRow.questionnaire.englishCourseLevel, "advanced_b");
+  assert.equal(sessionRow.questionnaire.academicEnglishPlacement, "pre_basic_a");
   if (checkNvlt) {
     assert.ok(sessionRow.questionnaire.consentAcceptedAt);
     assert.ok(sessionRow.questionnaire.questionnaireDurationMs > 0);
@@ -520,6 +531,18 @@ async function verifyDatabase(sessionId: string) {
       assert.equal(questions[i].selections.join(""), selections);
       assert.ok(questions[i].durationMs > 0);
     });
+    const mirrored = await supabase.from("nvlt_responses").select("*").eq("session_id", sessionId).order("level").order("question_order");
+    if (mirrored.error) throw mirrored.error;
+    assert.equal(mirrored.data.length, questions.length);
+    for (const [i, row] of mirrored.data.entries()) {
+      const question = questions[i];
+      assert.equal(row.level, question.level);
+      assert.equal(row.question_order, question.order);
+      assert.deepEqual(row.selections, question.selections);
+      assert.deepEqual([row.selection_1, row.selection_2, row.selection_3], question.selections);
+      assert.equal(row.duration_ms, question.durationMs);
+      assert.equal(row.nvlt_completed, true);
+    }
     log("Verified consent, questionnaire timing and all 60 NVLT selections.");
   }
   assert.equal(sessionRow.device?.automatedTest, true, "Expected the session to be marked as a bot run.");
@@ -649,8 +672,9 @@ async function main() {
 
     page = await fillQuestionnaire(page);
     if (checkNvlt) {
+      await page.waitForURL(url => url.pathname === "/nvlt" && url.searchParams.has("session"));
+      log(`Bot session id: ${new URL(page.url()).searchParams.get("session")}`);
       if (checkNvltGate) {
-        await page.waitForURL(url => url.pathname === "/nvlt" && url.searchParams.has("session"));
         const id = new URL(page.url()).searchParams.get("session")!;
         log(`NVLT-gate session id: ${id}`);
         await verifyNvltGate(page, id, 0);
