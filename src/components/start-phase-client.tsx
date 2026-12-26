@@ -9,12 +9,7 @@ import { QuestionnairePromptText } from "@/components/questionnaire-prompt-text"
 import { getDeviceSnapshot } from "@/lib/browser";
 import { appendSessionToPath, createSessionRequest, saveCurrentSessionId } from "@/lib/session-client";
 import type { ParticipantQuestionnaireInput } from "@/lib/types";
-import { countryOptions } from "@/content/country-options";
-
-function countryCode(input: string) {
-  const value = input.trim();
-  return countryOptions.find(country => country.label === value || country.value === value.toUpperCase())?.value ?? "";
-}
+import { countryOptions, findCountryName, notApplicableCountry } from "@/content/country-options";
 
 // EditableContentText is still the primitive behind the questionnaire text wrappers.
 
@@ -293,10 +288,10 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
     if (draftLoaded) localStorage.setItem(draftKey, JSON.stringify(form));
   }, [draftLoaded, form, draftKey]);
 
-  const birthCountry = countryCode(form.countryOfBirth);
-  const otherCountry = form.immigrationCountry.trim() === "לא רלוונטי" || !form.immigrationCountry.trim()
-    ? "not_applicable" : countryCode(form.immigrationCountry);
-  const showAgeAtImmigration = birthCountry !== "" && birthCountry !== "IL";
+  const birthCountry = findCountryName(form.countryOfBirth) ?? "";
+  const otherCountry = form.immigrationCountry.trim() === notApplicableCountry || !form.immigrationCountry.trim()
+    ? notApplicableCountry : findCountryName(form.immigrationCountry) ?? "";
+  const showAgeAtImmigration = birthCountry !== "" && birthCountry !== findCountryName("IL");
   const showAcademicEnglishPlacement = form.englishCourseLevel === "advanced_b";
   const firstLanguage = form.languageProfiles[0]?.language.trim() ?? "";
   const firstLanguageIsEnglish = firstLanguage === "אנגלית" || firstLanguage.toLowerCase() === "english";
@@ -728,7 +723,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
             value={form.countryOfBirth} onFocus={event => event.target.select()}
             onChange={event => updateField("countryOfBirth", event.target.value)} />
           <datalist id="countryOfBirth-options">
-            {countryOptions.map(country => <option key={country.value} value={country.label} label={country.value} />)}
+            {countryOptions.map(country => <option key={country.value} value={country.label} />)}
           </datalist>
         </label>
       </section>
@@ -766,7 +761,7 @@ export function StartPhaseClient({ studySlug, consentAcceptedAt }: StartPhaseCli
               onChange={event => updateField("immigrationCountry", event.target.value)} />
             <datalist id="immigrationCountry-options">
               <option value="לא רלוונטי" />
-              {countryOptions.map(country => <option key={country.value} value={country.label} label={country.value} />)}
+              {countryOptions.map(country => <option key={country.value} value={country.label} />)}
             </datalist>
           </label>
           <label className="form-field">

@@ -1,4 +1,5 @@
 import type { SessionBundle } from "@/lib/types";
+import { displayCountryName } from "@/content/country-options";
 
 export function escapeCsv(value: string | number | boolean | null | undefined) {
   const normalised = value ?? "";
@@ -18,7 +19,6 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
       "status",
       "participant_age",
       "participant_gender",
-      "participant_education_level",
       "participant_academic_english_placement",
       "participant_english_course_level",
       "participant_country_of_birth",
@@ -53,12 +53,11 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
         bundle.session.status,
         bundle.questionnaire?.age,
         bundle.questionnaire?.gender,
-        bundle.questionnaire?.educationLevel,
         bundle.questionnaire?.academicEnglishPlacement,
         bundle.questionnaire?.englishCourseLevel,
-        bundle.questionnaire?.countryOfBirth,
+        displayCountryName(bundle.questionnaire?.countryOfBirth),
         bundle.questionnaire?.ageAtImmigration,
-        bundle.questionnaire?.immigrationCountry,
+        displayCountryName(bundle.questionnaire?.immigrationCountry),
         bundle.questionnaire?.immigrationYears,
         bundle.questionnaire?.languagesByDominance.join(" | "),
         bundle.session.device.deviceType,
@@ -74,7 +73,7 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
           .map((entry) => `${entry.language}: ${entry.percentage}`).join(" | "),
         bundle.questionnaire?.listeningPreference?.filter((entry) => entry.language || entry.percentage)
           .map((entry) => `${entry.language}: ${entry.percentage}`).join(" | "),
-        bundle.questionnaire?.hasAttentionDisorder,
+        bundle.questionnaire?.hasAttentionDisorder == null ? undefined : bundle.questionnaire.hasAttentionDisorder ? "yes" : "no",
         bundle.questionnaire?.languageProfiles[0]?.motherTongueExposureAge,
         bundle.session.device.editModeDeployment,
         bundle.session.device.automatedTest,

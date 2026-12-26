@@ -4,20 +4,28 @@ import { composeBundleFromRows, getSupabaseClient } from "@/lib/store";
 import { bundlesToWideRows, isInactiveWideColumn } from "@/lib/wide-csv";
 import { getStudy } from "@/lib/study";
 import { scoreNvltSelections } from "@/lib/nvlt-scoring";
+import { displayCountryName } from "@/content/country-options";
 import type { SessionBundle } from "@/lib/types";
 
 const questionnaire = [
-  "firstName", "lastName", "age", "gender", "countryOfBirth", "ageAtImmigration",
-  "immigrationCountry", "immigrationYears", "yearsOfEducation", "academicEnglishPlacement", "englishCourseLevel",
-  "educationLevel", "educationLevelOther", "dateOfBirth", "usaImmigrationDate", "otherImmigrationDetails",
-  "todayDate", "consentAcceptedAt", "submittedAt", "questionnaireDurationMs",
-  "languagesByDominance", "languagesByAcquisition",
+  "firstName", "lastName", "age", "gender", "languagesByDominance", "languagesByAcquisition",
   "currentExposure", "readingPreference", "speakingPreference", "writingPreference",
-  "listeningPreference", "cultures",
+  "listeningPreference", "countryOfBirth", "ageAtImmigration", "immigrationCountry", "immigrationYears",
+  "yearsOfEducation", "englishCourseLevel", "academicEnglishPlacement",
   "hasVisionProblem", "hasHearingImpairment", "hasLanguageDisability", "hasLearningDisability",
-  "hasAttentionDisorder", "disabilityExplanation", "languageProfiles",
-  "nvlt"
+  "hasAttentionDisorder", "disabilityExplanation"
 ];
+const languageFields = [
+  "language", "ageBeganAcquiring", "ageBecameFluent", "ageBeganReading", "ageBecameFluentReading",
+  "countryYears", "familyYears", "schoolWorkYears", "motherTongueExposureAge",
+  "speakingProficiency", "understandingSpokenLanguageProficiency", "readingProficiency",
+  "learningByFamily", "learningByLanguageTapesSelfInstruction", "learningByFriends", "learningByWatchingTv", "learningByReading", "learningByListeningToRadio",
+  "exposureToFamily", "exposureToRadioMusic", "exposureToFriends", "exposureToReading", "exposureToWatchingTv", "exposureToLanguageLabSelfInstruction"
+];
+
+const questionnaireValue = (key: string, value: unknown) => key === "countryOfBirth" || key === "immigrationCountry"
+  ? typeof value === "string" ? displayCountryName(value) : value
+  : typeof value === "boolean" ? value ? "yes" : "no" : value;
 
 const phases = [
   ["Learning", "comprehension_responses", "trial_index answer correct response_time_ms answered_at"],
@@ -37,7 +45,7 @@ const metadata = ["status", "created_at", "updated_at", "completed_at", "version
 const secondsHeader = (key: string) => key.replace(/_ms$/, "_seconds");
 const secondsValue = (key: string, value: unknown) => key.endsWith("_ms") && typeof value === "number" ? value / 1000 : value;
 const singleRow = (title: string) => ["Participants", "Questionnaire", "Wide"].some(name => title === prefix + name);
-const responseKey = (title: string) => title === prefix + "Telemetry" ? "id" : title === prefix + "NVLT" ? "item_key" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index";
+const responseKey = (title: string) => title === prefix + "Telemetry" ? "id" : title === prefix + "NVLT" ? "item_key" : title === prefix + "Languages" ? "profile_index" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index";
 const nvltScoreColumns = ["selection_1_correct", "selection_2_correct", "selection_3_correct"];
 const recallScoreColumns = ["correct"];
 
@@ -48,10 +56,10 @@ export function scoreRecall(text: unknown, pseudoword: unknown): boolean | undef
 
 export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBundle[] = []): Tab[] {
   const flags = new Map<unknown, unknown[]>();
-  const participantFields = ["firstName", "lastName", "consentAcceptedAt", "submittedAt"];
-  const questionFields = questionnaire.filter(key => ![...participantFields, "questionnaireDurationMs", "nvlt"].includes(key));
+  const participantFields = ["consentAcceptedAt", "submittedAt"];
   const participants: unknown[][] = [["session_id", "edit_mode_deployment", "automated_test", "version_id", ...metadata, "completion_code", ...participantFields, "questionnaire_duration_seconds", "nvlt_version", "nvlt_submitted_at", "nvlt_follow_up", "nvlt_completed"]];
-  const questionnaires: unknown[][] = [["session_id", ...questionFields]];
+  const questionnaires: unknown[][] = [["session_id", ...questionnaire]];
+  const languages: unknown[][] = [["session_id", "profile_index", ...languageFields]];
   for (const session of sessions) {
     const device = session.device as Row | null;
     const answers = session.questionnaire as Row | null;
@@ -59,9 +67,12 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     flags.set(session.id, base);
     const nvlt = answers?.nvlt as Row | undefined;
     participants.push([base[0], base[1], base[2], base[4], ...metadata.map(k => session[k]), session.completion_code, ...participantFields.map(k => answers?.[k]), secondsValue("duration_ms", answers?.questionnaireDurationMs), nvlt?.version, nvlt?.submittedAt, nvlt ? nvlt.followUp ?? false : undefined, nvlt ? nvlt.nextQuestionIndex === undefined : undefined]);
-    questionnaires.push([session.id, ...questionFields.map(k => answers?.[k])]);
+    questionnaires.push([session.id, ...questionnaire.map(k => questionnaireValue(k, answers?.[k]))]);
+    if (Array.isArray(answers?.languageProfiles)) for (const [index, profile] of answers.languageProfiles.entries()) {
+      languages.push([session.id, index + 1, ...languageFields.map(k => profile?.[k])]);
+    }
   }
-  const tabs = [{ title: prefix + "Participants", rows: participants }, { title: prefix + "Questionnaire", rows: questionnaires }];
+  const tabs = [{ title: prefix + "Participants", rows: participants }, { title: prefix + "Questionnaire", rows: questionnaires }, { title: prefix + "Languages", rows: languages }];
   phases.forEach(([name, , fields], i) => {
     const columns = fields.split(" ");
     const rows: unknown[][] = [["session_id", ...columns.map(secondsHeader), ...(name === "Matching" ? ["display_word"] : name === "Recall" ? recallScoreColumns : [])]];
@@ -487,14 +498,16 @@ export async function moveNvltMetadata() {
   });
 }
 
-export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false) {
+export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false, questionnaireOnly = false) {
   const { auth, url, batch } = sheetsConnection();
   return withExportLock(auth, url, async () => {
   if (sessionId && backfill) throw new Error("Invalid export mode");
   if (nvltOnly && (!sessionId || backfill)) throw new Error("Invalid NVLT export mode");
   if (telemetryOnly && (!sessionId || backfill || nvltOnly)) throw new Error("Invalid telemetry export mode");
+  if (questionnaireOnly && (sessionId || backfill || nvltOnly || telemetryOnly)) throw new Error("Invalid questionnaire export mode");
   let tabs = await loadTabs(sessionId);
-  if (backfill) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide"].includes(tab.title));
+  if (questionnaireOnly) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Questionnaire", prefix + "Languages", prefix + "Wide"].includes(tab.title));
+  if (backfill) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Questionnaire", prefix + "Wide"].includes(tab.title));
   if (nvltOnly) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide", prefix + "NVLT"].includes(tab.title));
   if (telemetryOnly) tabs = tabs.filter(tab => [prefix + "Telemetry", prefix + "Wide"].includes(tab.title));
   const canonicalHeaders = new Map(tabs.map(tab => [tab.title, tab.rows[0]]));
@@ -504,6 +517,25 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
   });
   const grids = new Map(data.sheets.map(s => [s.properties.title, s.properties]));
   const existing = tabs.filter(tab => grids.has(tab.title));
+  if (questionnaireOnly) {
+    // This migration changes questionnaire presentation, not the experimental
+    // results. Refuse to replace Wide if any existing non-questionnaire value differs.
+    const wide = existing.find(tab => tab.title === prefix + "Wide");
+    if (wide) {
+      const { data: current } = await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${wide.title}?valueRenderOption=UNFORMATTED_VALUE` });
+      const old = current.values ?? [];
+      const source = new Map(wide.rows.slice(1).map(row => [row[0], row]));
+      const canonical = new Map(wide.rows[0].map((key, i) => [key, i]));
+      for (const row of old.slice(1)) {
+        const saved = source.get(row[0]);
+        if (!saved || row.some((value, i) => {
+          const key = old[0]?.[i];
+          if (typeof key === "string" && key.startsWith("questionnaire_")) return false;
+          return (value ?? "") !== (saved[canonical.get(key) ?? -1] ?? "");
+        })) throw new Error("Wide contains different non-questionnaire values; refusing migration");
+      }
+    }
+  }
   const existingRows = new Map<string, unknown[][]>();
   const fullHeaders = new Map<string, unknown[]>();
   if (existing.length) {

@@ -25,8 +25,8 @@
     "questionnaireText.languageSection.environmentPrompts.motherTongue": "(2) במשך כמה שנים השתמשת בשפת האם שלך בכל אחת מהסביבות הבאות?",
     "questionnaireText.languageSection.environmentPrompts.english": "(2) במשך כמה שנים השתמשת באנגלית שלך בכל אחת מהסביבות הבאות?",
     "questionnaireText.languageSection.environmentPrompts.additional": "(2) במשך כמה שנים השתמשת בשפה זו בכל אחת מהסביבות הבאות?",
-    "instructionText.study.learning.yesExplanation": "המשפט נכון.",
-    "instructionText.study.learning.noExplanation": "המשפט אינו נכון.",
+    "instructionText.study.learning.yesExplanation": "המשפט נכון",
+    "instructionText.study.learning.noExplanation": "המשפט אינו נכון",
     "questionnaireText.disabilityOptions.4.label": "הפרעת קשב וריכוז",
     "questionnaireText.languageSection.motherTongueExposureAge": "עד איזה גיל היית חשוף/ה רק לשפת האם שלך?",
     "appText.study.learning.subtitle": "קראו כל קטע באנגלית וענו על שאלת ההבנה שאחריו. "

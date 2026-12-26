@@ -2,6 +2,7 @@ import { escapeCsv } from "@/lib/csv";
 import { corsiTrialList } from "@/lib/corsi";
 import { getConfiguredNvltLevels, getConfiguredNvltLevelIds } from "@/lib/nvlt";
 import { getStudyOrThrow } from "@/lib/study";
+import { displayCountryName } from "@/content/country-options";
 import type { ClientEvent, ParticipantLanguageProfileInput, ParticipantQuestionnaire, SessionBundle } from "@/lib/types";
 
 type Cell = string | number | boolean | null | undefined;
@@ -43,7 +44,9 @@ export function isInactiveWideColumn(key: string): boolean {
 
 function fields<T>(row: Row, prefix: string, data: T | null | undefined, keys: readonly (keyof T)[]) {
   for (const key of keys) {
-    const value = data?.[key];
+    const raw = data?.[key];
+    const value = prefix === "questionnaire" && (key === "countryOfBirth" || key === "immigrationCountry") && typeof raw === "string" ? displayCountryName(raw)
+      : prefix === "questionnaire" && typeof raw === "boolean" ? raw ? "yes" : "no" : raw;
     const name = snake(String(key));
     row.set(`${prefix}_${name.replace(/_ms$/, "_seconds")}`, typeof value === "object" ? undefined : name.endsWith("_ms") && typeof value === "number" ? value / 1000 : value as Cell);
   }

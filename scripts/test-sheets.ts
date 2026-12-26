@@ -74,7 +74,7 @@ async function test() {
     const table = new URL(String(url)).pathname.split("/").at(-1);
     const session = { id: "test", study_slug: "frances-2020", version_id: "v1", status: "complete", completed_at: "2026-01-01",
       recall_prompt_order: [1], matching_trial_order: [1], device: { automatedTest: true, editModeDeployment: false },
-      questionnaire: { firstName: "PRIVATE", lastName: "EXAMPLE", email: "hidden@example.invalid", age: 27, submittedAt: "2026-01-01", languageProfiles: [{ language: "עברית" }],
+      questionnaire: { firstName: "PRIVATE", lastName: "EXAMPLE", email: "hidden@example.invalid", age: 27, countryOfBirth: "IL", immigrationCountry: "not_applicable", hasAttentionDisorder: true, hasVisionProblem: false, submittedAt: "2026-01-01", languageProfiles: [{ language: "עברית", countryYears: 27 }, { language: "English", countryYears: 2 }],
         nvlt: { version: "B", submittedAt: "2026-01-02", followUp: true, questions: [{ level: "1000", order: 1, durationMs: 800, selections: [1, 2, 3] }] } } };
     const response = { session_id: "test", trial_index: 1, picture_id: "PICTURE_229", prompt_index: 1, pseudoword: "pseudo", text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
       id: 1, created_at: "2026-01-01", stage: "learning", event_type: "resize", payload: { width: 1280 } };
@@ -139,10 +139,10 @@ async function test() {
   });
   const result = await GET(new Request(endpoint, { headers: { authorization: "Bearer " + secret } }));
   assert.equal(result.status, 200);
-  assert.equal(grids.size, 10);
+  assert.equal(grids.size, 11);
   const participant = values("Frances_Participants");
-  assert.equal(participant[1][participant[0].indexOf("firstName")], "PRIVATE");
-  assert.equal(participant[1][participant[0].indexOf("lastName")], "EXAMPLE");
+  assert.ok(!participant[0].includes("firstName"));
+  assert.ok(!participant[0].includes("lastName"));
   assert.ok(!JSON.stringify([...cells.values()]).includes("hidden@example.invalid"));
   const wide = values("Frances_Wide");
   assert.equal(wide.length, 2);
@@ -157,6 +157,19 @@ async function test() {
   assert.equal(participant[1][participant[0].indexOf("automated_test")], true);
   assert.deepEqual(recall[3].userEnteredValue, { stringValue: "=1+1" });
   const questionnaire = values("Frances_Questionnaire");
+  assert.deepEqual(questionnaire[0].slice(0, 5), ["session_id", "firstName", "lastName", "age", "gender"]);
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("firstName")], "PRIVATE");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("lastName")], "EXAMPLE");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("countryOfBirth")], "ישראל");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("immigrationCountry")], "לא רלוונטי");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("hasAttentionDisorder")], "yes");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("hasVisionProblem")], "no");
+  for (const key of ["dateOfBirth", "educationLevel", "cultures", "languageProfiles"]) assert.ok(!questionnaire[0].includes(key));
+  const languages = values("Frances_Languages");
+  assert.equal(languages.length, 3);
+  assert.equal(languages[2][languages[0].indexOf("profile_index")], 2);
+  assert.equal(languages[2][languages[0].indexOf("countryYears")], 2);
+  assert.ok(!languages[0].includes("countryMonths"));
   assert.equal(questionnaire[1][questionnaire[0].indexOf("age")], 27);
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("duration_seconds")], 0.8);
   const scoredNvlt = values("Frances_NVLT");
@@ -182,10 +195,11 @@ async function test() {
     for (const key of ["study_slug", "version_id", "automated_test", "edit_mode_deployment", "nvlt_version"]) assert.ok(!header.includes(key));
   }
   await syncSheets();
-  assert.equal(grids.size, 10);
+  assert.equal(grids.size, 11);
   assert.equal(cells.get("Frances_Recall").length, 2);
   await syncSheets("test");
   await Promise.all([syncSheets("test"), syncSheets("test")]);
+  assert.equal(values("Frances_Languages").length, 3);
   assert.equal(cells.get("Frances_Wide").length, 2);
   assert.equal(cells.get("Frances_Participants").length, 2);
   const oldParticipant = cells.get("Frances_Participants");

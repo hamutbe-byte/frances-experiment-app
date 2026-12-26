@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createClient } from "@supabase/supabase-js";
+import { displayCountryName } from "@/content/country-options";
 
 import { makeCompletionCode, makeParticipantOrders, makeSessionId, chooseBalancedVersion } from "@/lib/assignment";
 import {
@@ -368,9 +369,9 @@ function normaliseQuestionnaire(input?: ParticipantQuestionnaireInput | null): P
     yearsOfEducation: normaliseNumber(input.yearsOfEducation),
     academicEnglishPlacement: normaliseText(input.academicEnglishPlacement),
     englishCourseLevel: normaliseText(input.englishCourseLevel),
-    countryOfBirth: normaliseText(input.countryOfBirth),
+    countryOfBirth: displayCountryName(input.countryOfBirth),
     ageAtImmigration: normaliseNumber(input.ageAtImmigration),
-    immigrationCountry: normaliseText(input.immigrationCountry),
+    immigrationCountry: displayCountryName(input.immigrationCountry),
     immigrationYears: normaliseNumber(input.immigrationYears),
     educationLevel: normaliseText(input.educationLevel),
     educationLevelOther: normaliseText(input.educationLevelOther),
@@ -877,7 +878,7 @@ export function composeBundleFromRows(
 ): SessionBundle {
   return {
     session: mapSessionRow(sessionRow),
-    questionnaire: questionnaire ? cloneValue(questionnaire) : null,
+    questionnaire: cloneParticipantQuestionnaire(questionnaire),
     comprehension: comprehensionRows.map(mapComprehensionRow),
     distractor: distractorRows.map(mapDistractorRow),
     recall: recallRows.map(mapRecallRow),
@@ -897,7 +898,7 @@ function groupRowsBySession<T extends { session_id: string }>(rows: T[]) {
 }
 
 function cloneParticipantQuestionnaire(questionnaire: ParticipantQuestionnaire | null): ParticipantQuestionnaire | null {
-  return questionnaire ? cloneValue(questionnaire) : null;
+  return questionnaire ? { ...cloneValue(questionnaire), countryOfBirth: displayCountryName(questionnaire.countryOfBirth), immigrationCountry: displayCountryName(questionnaire.immigrationCountry) } : null;
 }
 
 async function getSupabaseBundle(sessionId: string): Promise<SessionBundle | null> {

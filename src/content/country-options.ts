@@ -5,3 +5,16 @@ const regionNames = new Intl.DisplayNames(["he"], { type: "region" });
 export const countryOptions = regionCodes
   .map((code) => ({ value: code, label: regionNames.of(code) ?? code }))
   .sort((left, right) => left.label.localeCompare(right.label, "he"));
+
+export const notApplicableCountry = "\u05dc\u05d0 \u05e8\u05dc\u05d5\u05d5\u05e0\u05d8\u05d9";
+
+export function findCountryName(input: string): string | undefined {
+  const value = input.trim();
+  return countryOptions.find(country => country.label === value || country.value === value.toUpperCase())?.label;
+}
+
+// Accept old ISO codes on reads/imports without losing unrecognized historical text.
+export function displayCountryName(input: string | null | undefined): string {
+  const value = input?.trim() ?? "";
+  return value === "not_applicable" || value === notApplicableCountry ? notApplicableCountry : findCountryName(value) ?? value;
+}

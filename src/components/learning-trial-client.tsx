@@ -157,16 +157,16 @@ export function LearningTrialClient({ studySlug, trialIndex, progressLabel }: Le
         </EditableContentText>
 
         <div className="answer-grid">
-          <button type="button" className="button answer-button" onClick={() => submitAnswer("yes")} disabled={isPending}>
-            <strong>Yes</strong>
-            <EditableContentText contentKey="instructionText.study.learning.yesExplanation" tag="span">
-              {instructionText.study.learning.yesExplanation}
-            </EditableContentText>
-          </button>
           <button type="button" className="button answer-button" onClick={() => submitAnswer("no")} disabled={isPending}>
             <strong>No</strong>
             <EditableContentText contentKey="instructionText.study.learning.noExplanation" tag="span">
               {instructionText.study.learning.noExplanation}
+            </EditableContentText>
+          </button>
+          <button type="button" className="button answer-button" onClick={() => submitAnswer("yes")} disabled={isPending}>
+            <strong>Yes</strong>
+            <EditableContentText contentKey="instructionText.study.learning.yesExplanation" tag="span">
+              {instructionText.study.learning.yesExplanation}
             </EditableContentText>
           </button>
         </div>

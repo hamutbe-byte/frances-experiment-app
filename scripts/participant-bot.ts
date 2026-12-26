@@ -375,7 +375,7 @@ async function completeLearning(page: Page, sessionId: string) {
 
   for (const trial of version.learningTrials) {
     const answerButtons = page.locator(".answer-grid .answer-button");
-    await answerButtons.nth(trial.correctAnswer === "yes" ? 0 : 1).click();
+    await answerButtons.filter({ has: page.getByText(trial.correctAnswer === "yes" ? "Yes" : "No", { exact: true }) }).click();
 
     if (trial.trialIndex < version.learningTrials.length) {
     await page.waitForURL((url) => url.pathname.includes(`/learn/${trial.trialIndex + 1}`), {
