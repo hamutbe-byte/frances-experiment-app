@@ -1408,10 +1408,11 @@ async function saveMatchingResponseSupabase(sessionId: string, input: MatchingIn
   };
 }
 
-export async function saveNvlt(sessionId: string, nvlt: NonNullable<ParticipantQuestionnaire["nvlt"]>) {
+export async function saveNvlt(sessionId: string, nvlt: NonNullable<ParticipantQuestionnaire["nvlt"]>, followUp = false) {
   if (!isSupabaseMode()) {
     updateBundle(sessionId, bundle => {
-      if (!bundle.questionnaire || bundle.session.completedAt) throw new Error("No active questionnaire");
+      if (!bundle.questionnaire || (followUp ? bundle.session.status !== "complete" || !bundle.session.completedAt : !!bundle.session.completedAt)) throw new Error("No eligible questionnaire");
+      if (followUp && bundle.questionnaire.nvlt && bundle.questionnaire.nvlt.nextQuestionIndex === undefined) return;
       bundle.questionnaire.nvlt = mergeNvltCheckpoint(bundle.questionnaire.nvlt, nvlt);
       bundle.session.updatedAt = nowIso();
     });
@@ -1419,13 +1420,15 @@ export async function saveNvlt(sessionId: string, nvlt: NonNullable<ParticipantQ
   }
   const db = getSupabaseClient();
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { data, error } = await db.from("sessions").select("questionnaire,updated_at,completed_at").eq("id", sessionId).single();
-    if (error || !data.questionnaire || data.completed_at) throw new Error("No active questionnaire");
+    const { data, error } = await db.from("sessions").select("questionnaire,updated_at,completed_at,status").eq("id", sessionId).single();
+    if (error || !data.questionnaire || (followUp ? data.status !== "complete" || !data.completed_at : !!data.completed_at)) throw new Error("No eligible questionnaire");
+    if (followUp && data.questionnaire.nvlt && data.questionnaire.nvlt.nextQuestionIndex === undefined) return;
     const next = mergeNvltCheckpoint(data.questionnaire.nvlt, nvlt);
     if (next === data.questionnaire.nvlt) return;
-    const result = await db.from("sessions").update({
+    const query = db.from("sessions").update({
       questionnaire: { ...data.questionnaire, nvlt: next }, updated_at: nowIso()
-    }).eq("id", sessionId).eq("updated_at", data.updated_at).is("completed_at", null).select("id");
+    }).eq("id", sessionId).eq("updated_at", data.updated_at);
+    const result = await (followUp ? query.eq("status", "complete").eq("completed_at", data.completed_at) : query.is("completed_at", null)).select("id");
     if (result.error) throw result.error;
     if (result.data.length === 1) return;
   }

@@ -34,7 +34,7 @@ export function assertNvltCompleted(questionnaire: ParticipantQuestionnaire | nu
 }
 
 export function mergeNvltCheckpoint(previous: NvltRecord | undefined, incoming: NvltRecord): NvltRecord {
-  if (!productionRequiresNvlt()) return incoming;
+  if (!productionRequiresNvlt() && !incoming.followUp) return incoming;
   // A completed test is immutable. Retrying a final save cannot reopen it.
   if (previous && isCompletedRecord(previous)) return previous;
   const earlier = previous?.nextQuestionIndex ?? 0;

@@ -12,9 +12,11 @@ import { getDefaultStudySlug } from "@/lib/study";
 import { hasCompletedNvlt } from "@/lib/nvlt-gate";
 import { resumePath } from "@/lib/resume-path";
 import type { NvltLevel, NvltQuestion } from "@/lib/nvlt";
+import type { ParticipantQuestionnaire } from "@/lib/types";
 
 interface NvltTestClientProps {
   levels: NvltLevel[];
+  followUp?: boolean;
 }
 
 interface FlatQuestion {
@@ -38,7 +40,7 @@ function makeAnswerKey(levelId: string, questionOrder: number, promptIndex: numb
   return `${levelId}:${questionOrder}:${promptIndex}`;
 }
 
-export function NvltTestClient({ levels }: NvltTestClientProps) {
+export function NvltTestClient({ levels, followUp = false }: NvltTestClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { snapshot } = useResolvedContent();
@@ -50,8 +52,9 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
   const [failed, setFailed] = useState(false);
   const enteredAt = useRef(0);
   const durations = useRef<number[]>([]);
-  const draftKey = `frances-nvlt-draft:${searchParams.get("session") ?? "preview"}`;
+  const draftKey = `frances-nvlt-${followUp ? "follow-up-" : ""}draft:${searchParams.get("session") ?? "preview"}`;
   const [restored, setRestored] = useState(false);
+  const [finished, setFinished] = useState(false);
   useEffect(() => {
     try {
       const draft = JSON.parse(localStorage.getItem(draftKey) ?? "null");
@@ -63,6 +66,21 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     } catch { /* Invalid draft. */ }
     enteredAt.current = performance.now();
     const id = searchParams.get("session");
+    if (followUp) {
+      if (!id) { setFailed(true); return; }
+      void fetch(`/api/session/${encodeURIComponent(id)}/nvlt-follow-up`, { cache: "no-store" }).then(async response => {
+        if (!response.ok) throw new Error("Invalid follow-up link");
+        const state = await response.json() as { nvlt: ParticipantQuestionnaire["nvlt"]; completed: boolean };
+        if (state.completed) { localStorage.removeItem(draftKey); setFinished(true); return; }
+        if (!localStorage.getItem(draftKey) && state.nvlt?.nextQuestionIndex !== undefined) {
+          const saved: AnswerMap = {};
+          state.nvlt.questions.forEach(row => row.selections.forEach((value, j) => { if (value !== null) saved[makeAnswerKey(row.level, row.order, j)] = value - 1; }));
+          setAnswers(saved); setQuestionIndex(state.nvlt.nextQuestionIndex); durations.current = state.nvlt.questions.map(row => row.durationMs);
+        }
+        setRestored(true);
+      }).catch(() => setFailed(true));
+      return;
+    }
     if (process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && !id) return;
     const localDraftExists = Boolean(localStorage.getItem(draftKey));
     if (id && (!localDraftExists || process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true")) {
@@ -87,8 +105,8 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     } else setRestored(true);
   }, [draftKey]);
   useEffect(() => {
-    if (restored) localStorage.setItem(draftKey, JSON.stringify({ index: questionIndex, answers, durations: durations.current }));
-  }, [restored, draftKey, questionIndex, answers]);
+    if (restored && !finished) localStorage.setItem(draftKey, JSON.stringify({ index: questionIndex, answers, durations: durations.current }));
+  }, [restored, draftKey, questionIndex, answers, finished]);
 
   const questions = useMemo<FlatQuestion[]>(() => {
     return levels.flatMap((level) =>
@@ -98,6 +116,8 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
       }))
     );
   }, [levels]);
+
+  if (finished) return <section className="panel"><h2>תודה על השלמת המשימה</h2><p>תשובות ה-NVLT נשמרו. אין צורך לבצע משימות נוספות.</p></section>;
 
   const showingExample = questionIndex < 0;
   const activeEntry = showingExample ? null : questions[questionIndex] ?? null;
@@ -110,7 +130,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     );
   }
 
-  const nextPath = process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && searchParams.get("session")
+  const nextPath = followUp ? null : process.env.NEXT_PUBLIC_REQUIRE_NVLT === "true" && searchParams.get("session")
     ? buildStudyPathWithSession(getDefaultStudySlug(), "learn/1", searchParams.get("session")!) : searchParams.get("next");
   const isLastQuestion = !showingExample && questionIndex >= questions.length - 1;
 
@@ -134,7 +154,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
     setSaving(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/session/" + encodeURIComponent(session) + "/nvlt?nextQuestionIndex=" + (questionIndex + 1), {
+      const response = await fetch("/api/session/" + encodeURIComponent(session) + (followUp ? "/nvlt-follow-up" : "/nvlt") + "?nextQuestionIndex=" + (questionIndex + 1), {
         method: "POST",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
@@ -153,6 +173,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
         return;
       }
       localStorage.removeItem(draftKey);
+      if (followUp) { setFinished(true); setSaving(false); return; }
       if (nextPath) router.push(appendQueryParams(nextPath, { session }));
     } catch {
       setFailed(true);
@@ -322,7 +343,7 @@ export function NvltTestClient({ levels }: NvltTestClientProps) {
               type="button"
               className="button button-secondary"
               onClick={advance}
-              disabled={saving || (isLastQuestion && !nextPath)}
+              disabled={saving || (isLastQuestion && !nextPath && !followUp)}
             >
               <EditableContentText
                 contentKey={

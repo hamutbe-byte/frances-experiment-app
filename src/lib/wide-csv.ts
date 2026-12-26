@@ -76,7 +76,7 @@ export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
     for (const key of percentageFields) for (const i of range(percentageCount)) fields(row, `questionnaire_${snake(key)}_${slot(i)}`, q?.[key]?.[i - 1], ["language", "percentage"]);
     for (const i of range(cultureCount)) fields(row, `questionnaire_culture_${slot(i)}`, q?.cultures?.[i - 1], ["culture", "identificationLevel"]);
     for (const i of range(profileCount)) fields(row, `questionnaire_language_${slot(i)}`, q?.languageProfiles?.[i - 1], profileFields);
-    fields(row, "nvlt", q?.nvlt, ["version", "submittedAt", "nextQuestionIndex"]);
+    fields(row, "nvlt", q?.nvlt, ["version", "submittedAt", "nextQuestionIndex", "followUp"]);
     const savedNvlt = new Map(q?.nvlt?.questions.map(item => [`${item.level}_${slot(item.order)}`, item]));
     for (const [key, count] of nvltItems) {
       const item = savedNvlt.get(key);

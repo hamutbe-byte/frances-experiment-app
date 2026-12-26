@@ -61,6 +61,16 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     [...common, ...indexes.map(i => wideHeader[i])],
     ...wideRows.map(row => [...(flags.get(row[0]) ?? []), ...indexes.map(i => row[i])])
   ] });
+  const nvltRows: unknown[][] = [[...common, "item_key", "nvlt_version", "level", "question_order", "duration_ms", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed"]];
+  for (const bundle of bundles) {
+    const nvlt = bundle.questionnaire?.nvlt;
+    if (!nvlt) continue;
+    for (const q of nvlt.questions.slice(0, nvlt.nextQuestionIndex ?? nvlt.questions.length)) nvltRows.push([
+      ...(flags.get(bundle.session.id) ?? []), `${q.level}:${q.order}`, nvlt.version, q.level, q.order, q.durationMs,
+      q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt, nvlt.followUp ?? false, nvlt.nextQuestionIndex === undefined
+    ]);
+  }
+  tabs.push({ title: prefix + "NVLT", rows: nvltRows });
   return tabs;
 }
 
@@ -169,7 +179,7 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
   return requests;
 }
 
-export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], canonicalHeader: unknown[], existingHeader: unknown[]) {
+export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], canonicalHeader: unknown[], existingHeader: unknown[], nvltOnly = false) {
   const { sheetId } = grid;
   const requests: unknown[] = [];
   const header = tab.rows[0];
@@ -184,7 +194,7 @@ export function backfillRequests(tab: Tab, grid: Grid, current: unknown[][], can
   });
   const personal = new Set(["firstName", "lastName", "dateOfBirth", "usaImmigrationDate"]);
   const columns = header.flatMap((name, i) => canonicalHeader.includes(name) &&
-    (tab.title === prefix + "Wide" || personal.has(String(name)) || !existingHeader.includes(name)) ? [i] : []);
+    (nvltOnly ? name === "nvlt" || String(name).startsWith("nvlt_") : tab.title === prefix + "Wide" || personal.has(String(name)) || !existingHeader.includes(name)) ? [i] : []);
   const groups: number[][] = [];
   for (const index of columns) {
     const previous = groups.at(-1);
@@ -224,6 +234,18 @@ export async function syncCompletedSession(sessionId: string) {
   console.error("Completion export failed; run the protected Sheets refresh.");
 }
 
+export async function syncNvltFollowUp(sessionId: string) {
+  for (const delay of [0, 1500, 5000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try {
+      const counts = await syncSheets(sessionId, false, true);
+      console.info("NVLT follow-up export verified", counts);
+      return;
+    } catch { /* Do not log credentials or study answers. */ }
+  }
+  console.error("NVLT follow-up export failed; retry the protected export.");
+}
+
 const lockId = 2110222020;
 const lockKey = "frances_export_lock";
 
@@ -257,7 +279,7 @@ async function withExportLock<T>(auth: JWT, url: string, work: () => Promise<T>)
   finally { await remove(value).catch(() => console.error("Sheets export lock release failed; expires automatically.")); }
 }
 
-export async function syncSheets(sessionId?: string, backfill = false) {
+export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false) {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   if (!id || !/^[\w-]+$/.test(id) || !credentials.client_email || !credentials.private_key) {
@@ -273,8 +295,10 @@ export async function syncSheets(sessionId?: string, backfill = false) {
   });
   return withExportLock(auth, url, async () => {
   if (sessionId && backfill) throw new Error("Invalid export mode");
+  if (nvltOnly && (!sessionId || backfill)) throw new Error("Invalid NVLT export mode");
   let tabs = await loadTabs(sessionId);
   if (backfill) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide"].includes(tab.title));
+  if (nvltOnly) tabs = tabs.filter(tab => [prefix + "Participants", prefix + "Wide", prefix + "NVLT"].includes(tab.title));
   const canonicalHeaders = new Map(tabs.map(tab => [tab.title, tab.rows[0]]));
   const incremental = Boolean(sessionId || backfill);
   const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({
@@ -323,8 +347,8 @@ export async function syncSheets(sessionId?: string, backfill = false) {
       } };
       requests.push({ addSheet: { properties: grid } });
     }
-    if (backfill) {
-      const result = backfillRequests(tab, grid, existingRows.get(tab.title) ?? [], canonicalHeaders.get(tab.title)!, fullHeaders.get(tab.title) ?? []);
+    if (backfill || (nvltOnly && tab.title !== prefix + "NVLT")) {
+      const result = backfillRequests(tab, grid, existingRows.get(tab.title) ?? [], canonicalHeaders.get(tab.title)!, fullHeaders.get(tab.title) ?? [], nvltOnly);
       requests.push(...result.requests);
       backfillVerification.set(tab.title, result.verify);
     } else requests.push(...(sessionId
@@ -337,7 +361,7 @@ export async function syncSheets(sessionId?: string, backfill = false) {
     url: url + "/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&" + ranges
   });
   for (const [i, tab] of tabs.entries()) {
-    if (backfill) {
+    if (backfillVerification.has(tab.title)) {
       const actual = readback.data.valueRanges[i]?.values ?? [];
       const byId = new Map(actual.slice(1).map(row => [row[0], row]));
       const same = (value: unknown, actual: unknown) => (value != null && typeof value === "object" ? JSON.stringify(value) : value ?? "") === (actual ?? "");

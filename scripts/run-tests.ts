@@ -3,6 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { read, utils } from "xlsx";
+import { NextRequest } from "next/server";
+import { GET as redeemNvltFollowUp } from "@/app/api/nvlt-recovery/route";
+import { GET as readNvltFollowUp, POST as writeNvltFollowUp } from "@/app/api/session/[id]/nvlt-follow-up/route";
+import { GET as getOwnerSession } from "@/app/api/session/[id]/route";
+import { nvltFollowUpToken } from "@/lib/session-access";
 
 import { POST as createSessionPost } from "@/app/api/session/route";
 import { POST as updateSessionPost } from "@/app/api/session/[id]/route";
@@ -37,6 +42,7 @@ import {
   createSession,
   getSessionBundle,
   listSessionBundles,
+  updateSessionStatus,
   saveDistractorResponse,
   saveComprehensionResponse,
   saveMatchingResponse,
@@ -1151,6 +1157,57 @@ async function main() {
     } finally {
       if (previous === undefined) delete process.env.VERCEL_ENV;
       else process.env.VERCEL_ENV = previous;
+    }
+  });
+
+  await run("NVLT-only link preserves the original completed session and cannot access other phases", async () => {
+    setIsolatedStoreDir("nvlt-only-follow-up");
+    const created = createSession({ studySlug: "frances-2020", device: sampleDevice(), questionnaire: sampleQuestionnaire() });
+    const id = created.session.id;
+    saveComprehensionResponse(id, { trialIndex: 1, answer: "yes", responseTimeMs: 500 });
+    updateSessionStatus(id, "complete");
+    const before = getSessionBundle(id)!;
+    const env = { VERCEL: process.env.VERCEL, SESSION_SIGNING_SECRET: process.env.SESSION_SIGNING_SECRET, GOOGLE_SHEETS_ID: process.env.GOOGLE_SHEETS_ID };
+    process.env.VERCEL = "1";
+    process.env.SESSION_SIGNING_SECRET = "test-secret-" + "x".repeat(40);
+    delete process.env.GOOGLE_SHEETS_ID;
+    try {
+      const expires = Date.now() + 60000;
+      const token = nvltFollowUpToken(id, expires);
+      const link = `https://example.invalid/api/nvlt-recovery?id=${id}&expires=${expires}&token=${token}`;
+      assert.equal((await redeemNvltFollowUp(new NextRequest(link + "0"))).status, 404);
+      const redeemed = await redeemNvltFollowUp(new NextRequest(link));
+      assert.match(redeemed.headers.get("location") ?? "", /\/nvlt\/follow-up\?/);
+      const cookie = redeemed.headers.get("set-cookie")!.split(";")[0];
+      const params = { params: Promise.resolve({ id }) };
+      const url = `https://example.invalid/api/session/${id}`;
+      const req = (suffix: string, data?: unknown) => new Request(url + suffix, { headers: { cookie, "Content-Type": "application/json" }, ...(data === undefined ? {} : { method: "POST", body: JSON.stringify(data) }) });
+      assert.equal((await getOwnerSession(req(""), params)).status, 404);
+      assert.equal((await submitComprehensionPost(req("/comprehension", { trialIndex: 2, answer: "no", responseTimeMs: 500 }), params)).status, 404);
+      const initial = await readNvltFollowUp(req("/nvlt-follow-up"), params);
+      assert.deepEqual(await initial.json(), { nvlt: null, completed: false });
+      const rows = getConfiguredNvltLevels().flatMap(level => level.questions.map(q => ({ level: level.id, order: q.order, durationMs: 500, selections: q.prompts.map((_, i) => i + 1) })));
+      const submit = (next: number) => writeNvltFollowUp(req(`/nvlt-follow-up?nextQuestionIndex=${next}`, rows), params);
+      assert.equal((await submit(rows.length)).status, 409);
+      for (let i = 1; i <= rows.length; i++) assert.equal((await submit(i)).status, 200);
+      const after = getSessionBundle(id)!;
+      assert.equal(after.session.status, "complete");
+      assert.equal(after.session.completedAt, before.session.completedAt);
+      assert.deepEqual(after.comprehension, before.comprehension);
+      assert.deepEqual(after.distractor, before.distractor);
+      assert.deepEqual(after.recall, before.recall);
+      assert.deepEqual(after.recognition, before.recognition);
+      assert.deepEqual(after.matching, before.matching);
+      assert.deepEqual(after.telemetry, before.telemetry);
+      assert.ok(after.questionnaire?.nvlt?.followUp);
+      assert.ok(hasCompletedNvlt(after.questionnaire));
+      const { nvlt, ...originalQuestionnaire } = after.questionnaire!;
+      assert.deepEqual(originalQuestionnaire, before.questionnaire);
+      assert.equal(listSessionBundles().length, 1);
+      assert.equal((await submit(1)).status, 200);
+      assert.deepEqual(getSessionBundle(id)?.questionnaire?.nvlt, nvlt);
+    } finally {
+      for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
 

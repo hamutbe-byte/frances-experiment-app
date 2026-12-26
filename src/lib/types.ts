@@ -182,6 +182,7 @@ export interface ParticipantQuestionnaire extends ParticipantQuestionnaireInput 
   nvlt?: {
     version: string;
     submittedAt: string;
+    followUp?: boolean;
     nextQuestionIndex?: number;
     questions: { level: string; order: number; durationMs: number; selections: (number | null)[] }[];
   };

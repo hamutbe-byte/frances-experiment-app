@@ -29,7 +29,7 @@ default two NVLT levels. The direct /study/frances-2020/start link skips NVLT.
 ## Private Google Sheets mirror
 
 Supabase remains authoritative. The final matching save schedules an asynchronous
-export after the HTTP response. The job updates only that session in eight reserved
+export after the HTTP response. The job updates only that session in nine reserved
 tabs, reads the cells back and retries on failure. There is no daily schedule.
 The manual refresh below rebuilds all tabs including unfinished sessions, tests and
 late events. Run it outside collection hours if logs report a failed completion export.
@@ -72,7 +72,7 @@ null for skipped prompts and cumulative time per question in ms).
 
 7. Verify the returned counts and check the same session_id in Frances_Participants,
    Frances_Learning, Frances_Memory, Frances_Recall, Frances_Recognition, Frances_Matching
-   Frances_Telemetry and Frances_Wide. Telemetry may have zero rows. Flags are repeated per row;
+   Frances_Telemetry, Frances_Wide and Frances_NVLT. Telemetry may have zero rows. Flags are repeated per row;
    blank means unknown. Frances_Participants includes first and last names and separate personal/background fields;
    arrays and nested language profiles remain JSON. Frances_Wide expands the same answers and results as the Wide CSV, with common session/flag columns first.
    Email is not exported. The workbook includes identifiable research data, including names and health answers. Keep General access Restricted and share only with authorized researchers.
@@ -234,3 +234,9 @@ Use **Wide CSV (one row per session)** on the authenticated admin overview or se
 ### Production NVLT requirement
 
 On Vercel Production, submitting the questionnaire always routes to NVLT, regardless of the incoming study URL. Later phase routes and write endpoints require all NVLT pages to have been saved sequentially. Blank individual selections remain valid answers. Completed NVLT records cannot be downgraded by late checkpoints. Existing completed sessions are not rewritten. Local development remains unrestricted. Use `PARTICIPANT_CHECK_NVLT=true` with `PARTICIPANT_CHECK_NVLT_GATE=true` to exercise direct-route, direct-API, and premature-completion rejection before continuing through the normal experiment.
+
+### NVLT-only follow-up and database table
+
+For a completed session with missing or partial NVLT, the authenticated session detail page exposes a seven-day **NVLT-only recovery link**. This grants access only to that NVLT task, never to the other experiment responses. The original completion timestamp, trial order and responses remain unchanged. The saved NVLT record includes `followUp: true` and its own submission timestamp. Completion updates only the NVLT columns of Frances_Participants and Frances_Wide and the question rows in Frances_NVLT.
+
+Apply `supabase/migrations/202612250001_nvlt_responses.sql` in the linked project's SQL Editor before collecting follow-up data. It creates the restricted `public.nvlt_responses` table, backfills existing NVLT pages, and uses a transactionally executed trigger to mirror each future saved page. Existing questionnaire JSON remains available for exports and resume. No existing session or other response table is rewritten by the migration.
