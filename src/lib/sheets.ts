@@ -168,9 +168,9 @@ export function refreshRequests(tab: Tab, grid: Grid) {
       : tab.rows[0].length - gridProperties.columnCount;
     if (length > 0) requests.push({ appendDimension: { sheetId, dimension, length } });
   }
-  // The unbounded range clears stale values after a deletion in Supabase.
+  // Explicitly cover the old grid so removed headers and stale cells are cleared.
   requests.push({ updateCells: {
-    range: { sheetId }, fields: "userEnteredValue",
+    range: { sheetId, startRowIndex: 0, startColumnIndex: 0, endRowIndex: Math.max(gridProperties.rowCount, tab.rows.length), endColumnIndex: Math.max(gridProperties.columnCount, tab.rows[0].length) }, fields: "userEnteredValue",
     rows: tab.rows.map(row => ({ values: row.map(cell) }))
   } });
   return requests;
@@ -525,6 +525,27 @@ export async function removeNvltItemKey() {
   });
 }
 
+export async function removeEmptyLegacyQuestionnaireColumns() {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const title = prefix + "Questionnaire";
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const grid = data.sheets.find(s => s.properties.title === title)?.properties;
+    if (!grid) throw new Error("Questionnaire sheet not found");
+    const read = async () => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${title}?valueRenderOption=FORMULA` })).data.values ?? [];
+    const before = await read();
+    const expectedHeader = ["session_id", ...questionnaire];
+    const header = before[0] ?? [];
+    if (expectedHeader.some((key, i) => header[i] !== key) || header.slice(expectedHeader.length).some(key => key !== "" && key !== "languageProfiles") || before.slice(1).some(row => row.slice(expectedHeader.length).some(value => value != null && value !== ""))) throw new Error("Refusing to remove nonempty or unrecognized questionnaire columns");
+    const count = header.length - expectedHeader.length;
+    if (count > 0) await batch([{ deleteDimension: { range: { sheetId: grid.sheetId, dimension: "COLUMNS", startIndex: expectedHeader.length, endIndex: header.length } } }]);
+    const after = await read();
+    const expected = before.map(row => row.slice(0, expectedHeader.length));
+    if (after.length !== expected.length || after[0].length !== expectedHeader.length || after.some((row, r) => Array.from({ length: Math.max(row.length, expected[r].length) }, (_, c) => (row[c] ?? "") !== (expected[r][c] ?? "")).some(Boolean))) throw new Error("Questionnaire header repair readback mismatch");
+    return { removedColumns: count, participants: after.length - 1 };
+  });
+}
+
 const managedTitles = ["Participants", "Questionnaire", "Languages", ...phases.map(([name]) => name), "Wide", "NVLT"].map(name => prefix + name);
 
 async function assertBotSession(sessionId: string) {
@@ -713,7 +734,7 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
       continue;
     }
     // Sheets omits trailing empty cells. Compare false and zero without coercion.
-    if (actual?.length !== tab.rows.length || tab.rows.some((row, r) =>
+    if (actual?.length !== tab.rows.length || actual?.[0]?.length !== tab.rows[0].length || tab.rows.some((row, r) =>
       row.some((value, c) => {
         const expected = value != null && typeof value === "object" ? JSON.stringify(value) : value;
         return (actual[r]?.[c] ?? "") !== (expected ?? "");

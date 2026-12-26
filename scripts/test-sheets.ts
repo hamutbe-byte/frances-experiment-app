@@ -118,7 +118,7 @@ async function test() {
         if (updateCells) {
           const grid = grids.get((updateCells.range ?? updateCells.start).sheetId);
           if (updateCells.range) {
-            assert.deepEqual(updateCells.range, { sheetId: grid.sheetId });
+            assert.deepEqual(updateCells.range, { sheetId: grid.sheetId, startRowIndex: 0, startColumnIndex: 0, endRowIndex: grid.gridProperties.rowCount, endColumnIndex: grid.gridProperties.columnCount });
             cells.set(grid.title, updateCells.rows);
           } else {
             const rows = cells.get(grid.title) ?? [];
