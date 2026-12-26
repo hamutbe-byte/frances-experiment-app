@@ -768,7 +768,7 @@ async function main() {
     assert.equal(value(b, "questionnaire_language_04_language"), "");
     assert.equal(value(a, "learn_01_answer"), "");
     assert.equal(value(a, "learn_02_answer"), "no");
-    assert.equal(String(value(a, "learn_02_response_time_ms")), "765");
+    assert.equal(String(value(a, "learn_02_response_time_seconds")), "0.765");
     assert.equal(value(a, "recall_01_text"), "answer, with\nnewline");
     assert.equal(String(value(a, "recall_01_paste_count")), "0");
     assert.equal(String(value(a, "nvlt_1000_01_selection_01")), "1");
@@ -1109,7 +1109,7 @@ async function main() {
     const csvResponse = await adminExportGet(new Request("http://localhost:3000/admin/export?format=csv&type=responses"));
     assert.equal(csvResponse.status, 200);
     assert.match(csvResponse.headers.get("Content-Type") ?? "", /text\/csv/);
-    assert.match(await csvResponse.text(), /session_id,version_id,phase/);
+    assert.match(await csvResponse.text(), /session_id,phase/);
     const wideResponse = await adminExportGet(new Request("http://localhost:3000/admin/export?format=csv&type=wide"));
     assert.equal(wideResponse.status, 200);
     assert.match(wideResponse.headers.get("Content-Disposition") ?? "", /frances-wide\.csv/);

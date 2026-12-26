@@ -12,10 +12,11 @@ async function test() {
   assert.equal(attempts, 2);
   const tabs = makeTabs([{ id: "test", questionnaire: { nvlt: { questions: [] } } }],
     [[{ session_id: "test", trial_index: 1 }, { session_id: "test", trial_index: 2 }], [], [], [], [], []]);
-  assert.deepEqual(tabs[0].rows[1][tabs[0].rows[0].indexOf("nvlt")], { questions: [] });
-  const requests = sessionRequests(tabs[1], {
-    sheetId: 2, title: tabs[1].title, gridProperties: { rowCount: 5, columnCount: 20 }
-  }, [tabs[1].rows[0], ["other"], tabs[1].rows[1]], "test") as Record<string, any>[];
+  assert.ok(!tabs[0].rows[0].includes("nvlt"));
+  const learning = tabs.find(tab => tab.title === "Frances_Learning")!;
+  const requests = sessionRequests(learning, {
+    sheetId: 2, title: learning.title, gridProperties: { rowCount: 5, columnCount: 20 }
+  }, [learning.rows[0], ["other"], learning.rows[1]], "test") as Record<string, any>[];
   assert.equal(requests[1].updateCells.start.rowIndex, 2);
   assert.equal(requests[2].appendCells.rows.length, 1);
   const aligned = alignSessionTab({ title: "Frances_Wide", rows: [["session_id", "a", "c"], ["test", 0, false]] }, ["session_id", "b", "a"]);
@@ -114,7 +115,7 @@ async function test() {
   });
   const result = await GET(new Request(endpoint, { headers: { authorization: "Bearer " + secret } }));
   assert.equal(result.status, 200);
-  assert.equal(grids.size, 9);
+  assert.equal(grids.size, 10);
   const participant = values("Frances_Participants");
   assert.equal(participant[1][participant[0].indexOf("firstName")], "PRIVATE");
   assert.equal(participant[1][participant[0].indexOf("lastName")], "EXAMPLE");
@@ -126,27 +127,33 @@ async function test() {
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("follow_up")], true);
   assert.ok(values("Frances_Matching")[1][values("Frances_Matching")[0].indexOf("display_word")]);
   const recall = cells.get("Frances_Recall")[1].values;
-  assert.equal(recall[1].userEnteredValue.boolValue, false);
-  assert.equal(recall[2].userEnteredValue.boolValue, true);
-  assert.deepEqual(recall[7].userEnteredValue, { stringValue: "=1+1" });
+  assert.equal(participant[1][participant[0].indexOf("automated_test")], true);
+  assert.deepEqual(recall[3].userEnteredValue, { stringValue: "=1+1" });
+  const questionnaire = values("Frances_Questionnaire");
+  assert.equal(questionnaire[1][questionnaire[0].indexOf("age")], 27);
+  assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("duration_seconds")], 0.8);
+  for (const name of ["Learning", "Memory", "Recall", "Recognition", "Matching", "Telemetry", "NVLT", "Questionnaire"]) {
+    const header = values("Frances_" + name)[0];
+    for (const key of ["study_slug", "version_id", "automated_test", "edit_mode_deployment", "nvlt_version"]) assert.ok(!header.includes(key));
+  }
   await syncSheets();
-  assert.equal(grids.size, 9);
+  assert.equal(grids.size, 10);
   assert.equal(cells.get("Frances_Recall").length, 2);
   await syncSheets("test");
   await Promise.all([syncSheets("test"), syncSheets("test")]);
   assert.equal(cells.get("Frances_Wide").length, 2);
   assert.equal(cells.get("Frances_Participants").length, 2);
   const oldParticipant = cells.get("Frances_Participants");
-  const ageColumn = values("Frances_Participants")[0].indexOf("age");
-  oldParticipant[1].values[ageColumn].userEnteredValue.numberValue = 99;
+  const ageColumn = values("Frances_Questionnaire")[0].indexOf("age");
+  cells.get("Frances_Questionnaire")[1].values[ageColumn].userEnteredValue.numberValue = 99;
   oldParticipant.push({ values: [{ userEnteredValue: { stringValue: "retain-me" } }] });
   const oldRecall = JSON.stringify(cells.get("Frances_Recall"));
   await syncSheets(undefined, true);
-  assert.equal(values("Frances_Participants")[1][ageColumn], 99);
+  assert.equal(values("Frances_Questionnaire")[1][ageColumn], 99);
   assert.equal(values("Frances_Participants")[2][0], "retain-me");
   assert.equal(JSON.stringify(cells.get("Frances_Recall")), oldRecall);
   await syncSheets("test", false, true);
-  assert.equal(values("Frances_Participants")[1][ageColumn], 99);
+  assert.equal(values("Frances_Questionnaire")[1][ageColumn], 99);
   assert.equal(JSON.stringify(cells.get("Frances_Recall")), oldRecall);
   assert.equal(values("Frances_NVLT").length, 2);
   const unchangedMatching = JSON.stringify(cells.get("Frances_Matching"));
@@ -164,11 +171,10 @@ async function test() {
   conflict = false;
   const existingParticipant = cells.get("Frances_Participants")[1].values;
   existingParticipant[2].userEnteredValue.boolValue = false;
-  await assert.rejects(syncSheets(), /Non-bot spreadsheet rows/);
+  await assert.rejects(syncSheets(), /Spreadsheet rows/);
   assert.equal(cells.get("Frances_Participants").length, 2);
   existingParticipant[2].userEnteredValue.boolValue = true;
-  await syncSheets();
-  for (const rows of cells.values()) assert.equal(rows.length, 1);
+  await assert.rejects(syncSheets(), /Spreadsheet rows/);
   assert.equal(lock, null);
   console.log("Sheets tests passed");
 }

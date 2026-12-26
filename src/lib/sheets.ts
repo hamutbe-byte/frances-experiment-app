@@ -33,44 +33,53 @@ type Grid = { sheetId: number; title: string; gridProperties: { rowCount: number
 const prefix = "Frances_";
 const common = ["session_id", "edit_mode_deployment", "automated_test", "study_slug", "version_id"];
 const metadata = ["status", "created_at", "updated_at", "completed_at", "version_number", "recall_prompt_order", "matching_trial_order"];
+const secondsHeader = (key: string) => key.replace(/_ms$/, "_seconds");
+const secondsValue = (key: string, value: unknown) => key.endsWith("_ms") && typeof value === "number" ? value / 1000 : value;
+const singleRow = (title: string) => ["Participants", "Questionnaire", "Wide"].some(name => title === prefix + name);
+const responseKey = (title: string) => title === prefix + "Telemetry" ? "id" : title === prefix + "NVLT" ? "item_key" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index";
 
 export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBundle[] = []): Tab[] {
   const flags = new Map<unknown, unknown[]>();
-  const participants: unknown[][] = [[...common, ...metadata, ...questionnaire]];
+  const participantFields = ["firstName", "lastName", "consentAcceptedAt", "submittedAt"];
+  const questionFields = questionnaire.filter(key => ![...participantFields, "questionnaireDurationMs", "nvlt"].includes(key));
+  const participants: unknown[][] = [["session_id", "edit_mode_deployment", "automated_test", "version_id", ...metadata, "completion_code", ...participantFields, "questionnaire_duration_seconds", "nvlt_version", "nvlt_submitted_at", "nvlt_follow_up"]];
+  const questionnaires: unknown[][] = [["session_id", ...questionFields]];
   for (const session of sessions) {
     const device = session.device as Row | null;
     const answers = session.questionnaire as Row | null;
     const base = [session.id, device?.editModeDeployment, device?.automatedTest, session.study_slug, session.version_id];
     flags.set(session.id, base);
-    participants.push([...base, ...metadata.map(k => session[k]), ...questionnaire.map(k => answers?.[k])]);
+    const nvlt = answers?.nvlt as Row | undefined;
+    participants.push([base[0], base[1], base[2], base[4], ...metadata.map(k => session[k]), session.completion_code, ...participantFields.map(k => answers?.[k]), secondsValue("duration_ms", answers?.questionnaireDurationMs), nvlt?.version, nvlt?.submittedAt, nvlt?.followUp]);
+    questionnaires.push([session.id, ...questionFields.map(k => answers?.[k])]);
   }
-  const tabs = [{ title: prefix + "Participants", rows: participants }];
+  const tabs = [{ title: prefix + "Participants", rows: participants }, { title: prefix + "Questionnaire", rows: questionnaires }];
   phases.forEach(([name, , fields], i) => {
     const columns = fields.split(" ");
-    const rows: unknown[][] = [[...common, ...columns, ...(name === "Matching" ? ["display_word"] : [])]];
+    const rows: unknown[][] = [["session_id", ...columns.map(secondsHeader), ...(name === "Matching" ? ["display_word"] : [])]];
     for (const response of responses[i]) {
       const base = flags.get(response.session_id);
       if (base) {
         const trial = name === "Matching" ? getStudy(String(base[3]))?.matchingTrials.find(t => t.trialIndex === response.trial_index && t.pictureId === response.picture_id) : undefined;
-        rows.push([...base, ...columns.map(k => response[k]), ...(name === "Matching" ? [trial?.displayWord] : [])]);
+        rows.push([base[0], ...columns.map(k => secondsValue(k, response[k])), ...(name === "Matching" ? [trial?.displayWord] : [])]);
       }
     }
     tabs.push({ title: prefix + name, rows });
   });
   const [wideHeader, ...wideRows] = bundlesToWideRows(bundles);
-  // Keep the identifying columns consistent across all eight Sheets tabs.
-  const duplicate = new Set(["session_id", "device_edit_mode_deployment", "device_automated_test", "session_study_slug", "session_version_id"]);
+  // Wide is a standalone analysis dataset; keep participant metadata once per row.
+  const duplicate = new Set(["session_study_slug"]);
   const indexes = wideHeader.flatMap((key, i) => duplicate.has(String(key)) ? [] : [i]);
   tabs.push({ title: prefix + "Wide", rows: [
-    [...common, ...indexes.map(i => wideHeader[i])],
-    ...wideRows.map(row => [...(flags.get(row[0]) ?? []), ...indexes.map(i => row[i])])
+    indexes.map(i => wideHeader[i]),
+    ...wideRows.map(row => indexes.map(i => row[i]))
   ] });
-  const nvltRows: unknown[][] = [[...common, "item_key", "nvlt_version", "level", "question_order", "duration_ms", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed"]];
+  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed"]];
   for (const bundle of bundles) {
     const nvlt = bundle.questionnaire?.nvlt;
     if (!nvlt) continue;
     for (const q of nvlt.questions.slice(0, nvlt.nextQuestionIndex ?? nvlt.questions.length)) nvltRows.push([
-      ...(flags.get(bundle.session.id) ?? []), `${q.level}:${q.order}`, nvlt.version, q.level, q.order, q.durationMs,
+      bundle.session.id, `${q.level}:${q.order}`, q.level, q.order, q.durationMs / 1000,
       q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt, nvlt.followUp ?? false, nvlt.nextQuestionIndex === undefined
     ]);
   }
@@ -146,8 +155,7 @@ export function refreshRequests(tab: Tab, grid: Grid) {
   return requests;
 }
 
-// Column A identifies the participant. Column F is the response key (trial,
-// prompt or event ID). A participant has only one row on the first tab.
+// Column A identifies the participant; response keys are resolved by header.
 export function alignSessionTab(tab: Tab, existingHeader: unknown[]): Tab {
   if (!existingHeader.length) return tab;
   const incoming = tab.rows[0].map(String);
@@ -165,7 +173,7 @@ export function sessionRequests(tab: Tab, grid: Grid, current: unknown[][], sess
   const { sheetId } = grid;
   const extra = tab.rows[0].length - grid.gridProperties.columnCount;
   if (extra > 0) requests.push({ appendDimension: { sheetId, dimension: "COLUMNS", length: extra } });
-  const key = (row: unknown[]) => [prefix + "Participants", prefix + "Wide"].includes(tab.title) ? sessionId : String(row[5]);
+  const key = (row: unknown[]) => singleRow(tab.title) ? sessionId : String(row[tab.rows[0].indexOf(responseKey(tab.title))]);
   const positions = new Map<string, number>();
   current.forEach((row, i) => {
     if (row[0] === sessionId) positions.set(key(row), i);
@@ -327,28 +335,32 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
   const existingRows = new Map<string, unknown[][]>();
   const fullHeaders = new Map<string, unknown[]>();
   if (existing.length) {
-    const ranges = existing.flatMap(tab => incremental ? ["ranges=" + tab.title + "!1:1", "ranges=" + tab.title + "!A:F"] : ["ranges=" + tab.title + "!A:F"]).join("&");
+    const ranges = existing.flatMap(tab => ["ranges=" + tab.title + "!1:1", "ranges=" + tab.title + "!A:F"]).join("&");
     const headers = await auth.request<{ valueRanges: { values?: string[][] }[] }>({
       url: url + "/values:batchGet?" + ranges
     });
-    const stride = incremental ? 2 : 1;
+    const stride = 2;
     if (headers.data.valueRanges.length !== existing.length * stride ||
-      existing.some((_, i) => JSON.stringify(headers.data.valueRanges[i * stride].values?.[0]?.slice(0, common.length)) !== JSON.stringify(common))) {
+      existing.some((tab, i) => {
+        const header = headers.data.valueRanges[i * stride].values?.[0] ?? [];
+        return header[0] !== "session_id" || (!singleRow(tab.title) && !header.includes(responseKey(tab.title))) || (incremental && common.slice(1).every(key => header.includes(key)));
+      })) {
       throw new Error("Unexpected spreadsheet headers");
     }
-    existing.forEach((tab, i) => existingRows.set(tab.title, headers.data.valueRanges[i * stride + (incremental ? 1 : 0)].values ?? []));
+    existing.forEach((tab, i) => existingRows.set(tab.title, headers.data.valueRanges[i * stride + 1].values ?? []));
+    existing.forEach((tab, i) => fullHeaders.set(tab.title, headers.data.valueRanges[i * stride].values?.[0] ?? []));
     if (incremental) {
-      existing.forEach((tab, i) => fullHeaders.set(tab.title, headers.data.valueRanges[i * stride].values?.[0] ?? []));
       tabs = tabs.map(tab => alignSessionTab(tab, fullHeaders.get(tab.title) ?? []));
     } else {
-      // Full refresh replaces only reserved tabs. Fail closed if a non-bot row in
+      // Full refresh replaces only reserved tabs. Fail closed if any row in
       // Sheets is missing from the authoritative database snapshot.
       for (const tab of existing) {
-        const key = (row: unknown[]) => [prefix + "Participants", prefix + "Wide"].includes(tab.title) ? String(row[0]) : `${row[0]}:${row[5]}`;
-        const keys = new Set(tab.rows.slice(1).map(key));
+        const key = (row: unknown[], header: unknown[]) => singleRow(tab.title) ? String(row[0]) : `${row[0]}:${row[header.indexOf(responseKey(tab.title))]}`;
+        const keys = new Set(tab.rows.slice(1).map(row => key(row, tab.rows[0])));
+        const oldHeader = fullHeaders.get(tab.title) ?? [];
         const stale = (existingRows.get(tab.title) ?? []).slice(1).some(row => row[0] &&
-          String(row[2]).toLowerCase() !== "true" && !keys.has(key(row)));
-        if (stale) throw new Error("Non-bot spreadsheet rows are missing from Supabase; refusing refresh");
+          !keys.has(key(row, oldHeader)));
+        if (stale) throw new Error("Spreadsheet rows are missing from Supabase; refusing refresh");
       }
     }
   }
@@ -392,10 +404,11 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
     const actual = readback.data.valueRanges[i]?.values?.filter((row, index) =>
       !sessionId || index === 0 || row[0] === sessionId);
     if (telemetryOnly && tab.title === prefix + "Telemetry") {
-      const byEvent = new Map(actual?.slice(1).map(row => [String(row[5]), row]));
+      const eventIndex = tab.rows[0].indexOf("id");
+      const byEvent = new Map(actual?.slice(1).map(row => [String(row[eventIndex]), row]));
       const same = (value: unknown, actual: unknown) => (value != null && typeof value === "object" ? JSON.stringify(value) : value ?? "") === (actual ?? "");
       if (actual?.length !== tab.rows.length || tab.rows[0].some((v, c) => !same(v, actual?.[0]?.[c])) ||
-          tab.rows.slice(1).some(row => { const saved = byEvent.get(String(row[5])); return !saved || row.some((v, c) => !same(v, saved[c])); })) {
+          tab.rows.slice(1).some(row => { const saved = byEvent.get(String(row[eventIndex])); return !saved || row.some((v, c) => !same(v, saved[c])); })) {
         throw new Error("Telemetry readback mismatch");
       }
       continue;

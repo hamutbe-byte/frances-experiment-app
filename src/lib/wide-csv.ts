@@ -32,7 +32,8 @@ const eventTypes = ["focus_lost", "focus_gained", "visibility_hidden", "visibili
 function fields<T>(row: Row, prefix: string, data: T | null | undefined, keys: readonly (keyof T)[]) {
   for (const key of keys) {
     const value = data?.[key];
-    row.set(`${prefix}_${snake(String(key))}`, typeof value === "object" ? undefined : value as Cell);
+    const name = snake(String(key));
+    row.set(`${prefix}_${name.replace(/_ms$/, "_seconds")}`, typeof value === "object" ? undefined : name.endsWith("_ms") && typeof value === "number" ? value / 1000 : value as Cell);
   }
 }
 
@@ -69,7 +70,7 @@ export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
     const session = bundle?.session;
     const q = bundle?.questionnaire;
     row.set("session_id", session?.id);
-    fields(row, "session", session, ["studySlug", "versionId", "versionNumber", "status", "createdAt", "updatedAt", "completedAt", "completionCode"]);
+    fields(row, "session", session, ["versionId", "versionNumber", "status", "createdAt", "updatedAt", "completedAt", "completionCode"]);
     fields(row, "device", session?.device, ["editModeDeployment", "automatedTest", "userAgent", "viewportWidth", "viewportHeight", "language", "platform", "deviceType", "timezone"]);
     fields(row, "questionnaire", q, questionnaireFields);
     for (const key of rankFields) for (const i of range(rankedCount)) row.set(`questionnaire_${snake(key)}_${slot(i)}`, q?.[key]?.[i - 1]);
@@ -80,7 +81,7 @@ export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
     const savedNvlt = new Map(q?.nvlt?.questions.map(item => [`${item.level}_${slot(item.order)}`, item]));
     for (const [key, count] of nvltItems) {
       const item = savedNvlt.get(key);
-      row.set(`nvlt_${key}_duration_ms`, item?.durationMs);
+      row.set(`nvlt_${key}_duration_seconds`, item ? item.durationMs / 1000 : undefined);
       for (const i of range(count)) row.set(`nvlt_${key}_selection_${slot(i)}`, item?.selections[i - 1]);
     }
     const learning = new Map(bundle?.comprehension.map(r => [r.trialIndex, r]));

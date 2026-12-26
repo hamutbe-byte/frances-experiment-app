@@ -14,7 +14,6 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
   const lines = [
     [
       "session_id",
-      "study_slug",
       "version_id",
       "status",
       "participant_age",
@@ -42,7 +41,7 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
       "participant_mother_tongue_exposure_age",
       "edit_mode_deployment",
       "automated_test",
-      "first_name", "last_name", "years_of_education", "consent_accepted_at", "questionnaire_duration_ms"
+      "first_name", "last_name", "years_of_education", "consent_accepted_at", "questionnaire_duration_seconds"
     ].join(",")
   ];
 
@@ -50,7 +49,6 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
     lines.push(
       [
         bundle.session.id,
-        bundle.session.studySlug,
         bundle.session.versionId,
         bundle.session.status,
         bundle.questionnaire?.age,
@@ -84,7 +82,7 @@ export function bundlesToCsv(bundles: SessionBundle[]) {
         bundle.questionnaire?.lastName,
         bundle.questionnaire?.yearsOfEducation,
         bundle.questionnaire?.consentAcceptedAt,
-        bundle.questionnaire?.questionnaireDurationMs
+        bundle.questionnaire?.questionnaireDurationMs == null ? undefined : bundle.questionnaire.questionnaireDurationMs / 1000
       ]
         .map(escapeCsv)
         .join(",")
@@ -98,7 +96,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
   const lines = [
     [
       "session_id",
-      "version_id",
       "phase",
       "item_index",
       "pseudoword",
@@ -106,7 +103,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       "condition",
       "answer",
       "correct",
-      "response_time_ms",
+      "response_time_seconds",
       "text",
       "selected_option",
       "paste_count",
@@ -119,7 +116,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       lines.push(
         [
           bundle.session.id,
-          bundle.session.versionId,
           "comprehension",
           response.trialIndex,
           "",
@@ -127,7 +123,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
           "",
           response.answer,
           response.correct,
-          response.responseTimeMs,
+          response.responseTimeMs / 1000,
           "",
           "",
           "",
@@ -142,7 +138,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       lines.push(
         [
           bundle.session.id,
-          bundle.session.versionId,
           "recall",
           response.promptIndex,
           response.pseudoword,
@@ -150,7 +145,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
           "",
           "",
           "",
-          response.totalResponseTimeMs,
+          response.totalResponseTimeMs / 1000,
           response.text,
           "",
           response.pasteCount,
@@ -165,7 +160,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       lines.push(
         [
           bundle.session.id,
-          bundle.session.versionId,
           "distractor",
           response.trialIndex,
           "",
@@ -173,7 +167,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
           response.direction,
           response.responseSequence.join("-"),
           response.correct,
-          response.responseTimeMs,
+          response.responseTimeMs / 1000,
           response.shownSequence.join("-"),
           response.sequenceLength,
           "",
@@ -188,7 +182,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       lines.push(
         [
           bundle.session.id,
-          bundle.session.versionId,
           "recognition",
           response.promptIndex,
           response.pseudoword,
@@ -196,7 +189,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
           "",
           "",
           response.correct,
-          response.responseTimeMs,
+          response.responseTimeMs / 1000,
           "",
           response.selectedOptionText,
           "",
@@ -211,7 +204,6 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
       lines.push(
         [
           bundle.session.id,
-          bundle.session.versionId,
           "matching",
           response.trialIndex,
           "",
@@ -219,7 +211,7 @@ export function bundlesToResponsesCsv(bundles: SessionBundle[]) {
           response.condition,
           response.answer,
           response.correct,
-          response.responseTimeMs,
+          response.responseTimeMs / 1000,
           "",
           "",
           "",
