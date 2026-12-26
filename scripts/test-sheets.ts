@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { alignSessionTab, backfillRequests, makeTabs, sessionRequests, syncSheets } from "@/lib/sheets";
+import { alignSessionTab, backfillRequests, makeTabs, planWideColumnPrune, sessionRequests, syncSheets } from "@/lib/sheets";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 
 async function test() {
+  const wideHeader = ["session_id", "nvlt_3000_01_selection_01", "questionnaire_date_of_birth", "questionnaire_language_04_language", "questionnaire_language_01_country_months", "manual_column", "nvlt_4000_01_selection_01"];
+  const previousLevels = process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS;
+  process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = "1000,2000";
+  const plan = planWideColumnPrune([wideHeader, ["test", "", "1990-01-01", "", 0, "", ""]], ["session_id", "nvlt_4000_01_selection_01"], 7);
+  assert.deepEqual(plan.removed, [1]);
+  assert.deepEqual(plan.expected[1], ["test", "1990-01-01", "", 0, "", ""]);
+  assert.deepEqual(plan.requests[0].deleteDimension.range, { sheetId: 7, dimension: "COLUMNS", startIndex: 1, endIndex: 2 });
+  if (previousLevels === undefined) delete process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS;
+  else process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = previousLevels;
   let attempts = 0;
   queueAnswer("test", async () => { if (!attempts++) throw new Error("temporary failure"); });
   await flushAnswers("test");

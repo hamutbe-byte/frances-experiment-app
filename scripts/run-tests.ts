@@ -36,7 +36,7 @@ import { readContentStyleOverrides } from "@/lib/content-style-store";
 import { getResolvedUiSnapshot } from "@/lib/ui-config-server";
 import { readUiOverrides } from "@/lib/ui-store";
 import { bundlesToCsv, bundlesToResponsesCsv } from "@/lib/csv";
-import { bundlesToWideCsv } from "@/lib/wide-csv";
+import { bundlesToWideCsv, bundlesToWideRows } from "@/lib/wide-csv";
 import {
   __resetStoreForTests,
   createSession,
@@ -778,6 +778,37 @@ async function main() {
     assert.ok(!header.some(key => key.includes("email")));
     assert.equal(value(b, "learn_02_answer"), "");
     assert.ok(bundlesToWideCsv([]).startsWith("session_id,"));
+  });
+
+  await run("wide export retains possible future answers and historical values, not unused NVLT levels", () => {
+    const previous = process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS;
+    try {
+      process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = "1000,2000";
+      const [header] = bundlesToWideRows([]);
+      assert.ok(header.includes("nvlt_1000_01_selection_01"));
+      assert.ok(header.includes("nvlt_2000_10_duration_seconds"));
+      assert.ok(!header.some(key => /^nvlt_[345]000_/.test(String(key))));
+      assert.ok(!header.includes("questionnaire_date_of_birth"));
+      assert.ok(!header.includes("questionnaire_language_04_country_months"));
+      assert.ok(header.includes("questionnaire_language_04_country_years"));
+      assert.ok(header.includes("questionnaire_language_01_mother_tongue_exposure_age"));
+      assert.ok(header.includes("questionnaire_age_at_immigration"));
+      assert.ok(header.includes("questionnaire_academic_english_placement"));
+      setIsolatedStoreDir("wide-historical");
+      const session = createSession({ studySlug: "frances-2020", device: sampleDevice(), questionnaire: sampleQuestionnaire() });
+      const bundle = getSessionBundle(session.session.id)!;
+      assert.ok(bundle.questionnaire);
+      bundle.questionnaire.dateOfBirth = "1990-01-01";
+      bundle.questionnaire.nvlt = { version: "B", submittedAt: "2026-01-01", questions: [{ level: "3000", order: 1, durationMs: 0, selections: [1, null, 3] }] };
+      const [historical, row] = bundlesToWideRows([bundle]);
+      assert.equal(row[historical.indexOf("questionnaire_date_of_birth")], "1990-01-01");
+      assert.equal(row[historical.indexOf("nvlt_3000_01_duration_seconds")], 0);
+      process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = "5000";
+      assert.ok(bundlesToWideRows([])[0].includes("nvlt_5000_01_selection_01"));
+    } finally {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS;
+      else process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = previous;
+    }
   });
 
   await run("dev toolbar is styled as a left-side navigation rail", () => {

@@ -1,6 +1,6 @@
 import { escapeCsv } from "@/lib/csv";
 import { corsiTrialList } from "@/lib/corsi";
-import { getAllNvltLevels } from "@/lib/nvlt";
+import { getConfiguredNvltLevels, getConfiguredNvltLevelIds } from "@/lib/nvlt";
 import { getStudyOrThrow } from "@/lib/study";
 import type { ClientEvent, ParticipantLanguageProfileInput, ParticipantQuestionnaire, SessionBundle } from "@/lib/types";
 
@@ -29,6 +29,18 @@ const profileFields = [
 const stages = ["created", "instructions", "learning", "distractor", "recall", "matching", "complete"] as const;
 const eventTypes = ["focus_lost", "focus_gained", "visibility_hidden", "visibility_visible", "paste", "copy", "cut", "clipboard_shortcut", "beforeinput_paste", "resize", "navigation_attempt"] as const satisfies readonly ClientEvent["eventType"][];
 
+// These fields are no longer collected by the current questionnaire. Keep
+// them in historical exports whenever an actual answer exists.
+export function isInactiveWideColumn(key: string): boolean {
+  const nvltLevel = /^nvlt_(1000|2000|3000|4000|5000)_\d+_(?:duration_seconds|selection_\d+)$/.exec(key)?.[1];
+  if (nvltLevel) return !getConfiguredNvltLevelIds().some(level => level === nvltLevel);
+  return /^questionnaire_(?:date_of_birth|education_level|education_level_other|usa_immigration_date|other_immigration_details)$/.test(key)
+    || /^questionnaire_culture_\d+_/.test(key)
+    || /^questionnaire_language_\d+_(?:language_status|country_months|family_months|school_work_months|foreign_accent|non_native_identification_by_accent)$/.test(key)
+    || /^questionnaire_language_01_(?:age_began_acquiring|age_became_fluent|age_began_reading|age_became_fluent_reading)$/.test(key)
+    || /^questionnaire_language_(?!01_)\d+_mother_tongue_exposure_age$/.test(key);
+}
+
 function fields<T>(row: Row, prefix: string, data: T | null | undefined, keys: readonly (keyof T)[]) {
   for (const key of keys) {
     const value = data?.[key];
@@ -53,7 +65,7 @@ export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
   const distractorIds = indexes(range(corsiTrialList.length), bundles.flatMap(b => b.distractor.map(r => r.trialIndex)));
   const span = bundles.reduce((max, b) => b.distractor.reduce((n, r) => Math.max(n, r.shownSequence.length, r.responseSequence.length), max), Math.max(...corsiTrialList.map(t => t.sequence.length)));
   const nvltItems = new Map<string, number>();
-  for (const level of getAllNvltLevels()) for (const q of level.questions) nvltItems.set(`${level.id}_${slot(q.order)}`, q.prompts.length);
+  for (const level of getConfiguredNvltLevels()) for (const q of level.questions) nvltItems.set(`${level.id}_${slot(q.order)}`, q.prompts.length);
   for (const b of bundles) for (const q of b.questionnaire?.nvlt?.questions ?? []) {
     const key = `${q.level}_${slot(q.order)}`;
     nvltItems.set(key, Math.max(nvltItems.get(key) ?? 0, q.selections.length));
@@ -121,11 +133,12 @@ export function bundlesToWideRows(bundles: SessionBundle[]): Cell[][] {
     return row;
   }
 
-  const columns = [...makeRow().keys()];
-  return [columns, ...bundles.map(bundle => {
-    const row = makeRow(bundle);
-    return columns.map(key => row.get(key));
-  })];
+  const rows = bundles.map(makeRow);
+  const columns = [...makeRow().keys()].filter(key => !isInactiveWideColumn(key) || rows.some(row => {
+    const value = row.get(key);
+    return value != null && value !== "";
+  }));
+  return [columns, ...rows.map(row => columns.map(key => row.get(key)))];
 }
 
 export function bundlesToWideCsv(bundles: SessionBundle[]) {

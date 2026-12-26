@@ -1,7 +1,7 @@
 import { JWT } from "google-auth-library";
 import { randomUUID } from "node:crypto";
 import { composeBundleFromRows, getSupabaseClient } from "@/lib/store";
-import { bundlesToWideRows } from "@/lib/wide-csv";
+import { bundlesToWideRows, isInactiveWideColumn } from "@/lib/wide-csv";
 import { getStudy } from "@/lib/study";
 import type { SessionBundle } from "@/lib/types";
 
@@ -303,7 +303,7 @@ async function withExportLock<T>(auth: JWT, url: string, work: () => Promise<T>)
   finally { await remove(value).catch(() => console.error("Sheets export lock release failed; expires automatically.")); }
 }
 
-export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false) {
+function sheetsConnection() {
   const id = process.env.GOOGLE_SHEETS_ID?.trim();
   const credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "{}");
   if (!id || !/^[\w-]+$/.test(id) || !credentials.client_email || !credentials.private_key) {
@@ -317,6 +317,47 @@ export async function syncSheets(sessionId?: string, backfill = false, nvltOnly 
   const batch = (requests: unknown[]) => auth.request({
     url: url + ":batchUpdate", method: "POST", data: { requests }, timeout: 45000
   });
+  return { auth, url, batch };
+}
+
+export function planWideColumnPrune(rows: unknown[][], canonicalHeader: unknown[], sheetId: number) {
+  const header = rows[0] ?? [];
+  if (header[0] !== "session_id" || new Set(header).size !== header.length) throw new Error("Unexpected Wide headers");
+  const canonical = new Set(canonicalHeader);
+  const removed = header.flatMap((key, i) => typeof key === "string" && isInactiveWideColumn(key) && !canonical.has(key) &&
+    rows.slice(1).every(row => row[i] == null || row[i] === "") ? [i] : []);
+  const removedSet = new Set(removed);
+  const requests = removed.slice().reverse().map(index => ({ deleteDimension: { range: {
+    sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1
+  } } }));
+  return { requests, removed, expected: rows.map(row => row.filter((_, i) => !removedSet.has(i))) };
+}
+
+// Only remove known obsolete and entirely empty columns; leave all other
+// cells, rows, and tabs untouched, including columns with historical answers.
+export async function pruneWideColumns() {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const wide = (await loadTabs()).find(tab => tab.title === prefix + "Wide")!;
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const grid = data.sheets.find(sheet => sheet.properties.title === wide.title)?.properties;
+    if (!grid) throw new Error("Wide sheet not found");
+    const read = async () => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${wide.title}?valueRenderOption=FORMULA` })).data.values ?? [];
+    const before = await read();
+    const plan = planWideColumnPrune(before, wide.rows[0], grid.sheetId);
+    if (plan.requests.length) await batch(plan.requests);
+    const after = await read();
+    const width = plan.expected[0].length;
+    if (after.length !== plan.expected.length || after.some((row, r) =>
+      Array.from({ length: Math.max(width, row.length, plan.expected[r].length) }, (_, c) => (row[c] ?? "") !== (plan.expected[r][c] ?? "")).some(Boolean))) {
+      throw new Error("Wide column removal readback mismatch");
+    }
+    return { removedColumns: plan.removed.length, previousColumns: before[0].length, remainingColumns: after[0].length, participants: after.length - 1 };
+  });
+}
+
+export async function syncSheets(sessionId?: string, backfill = false, nvltOnly = false, telemetryOnly = false) {
+  const { auth, url, batch } = sheetsConnection();
   return withExportLock(auth, url, async () => {
   if (sessionId && backfill) throw new Error("Invalid export mode");
   if (nvltOnly && (!sessionId || backfill)) throw new Error("Invalid NVLT export mode");
