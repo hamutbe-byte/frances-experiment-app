@@ -1,10 +1,25 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { alignSessionTab, backfillRequests, makeTabs, planWideColumnPrune, sessionRequests, syncSheets } from "@/lib/sheets";
+import { alignSessionTab, backfillRequests, makeTabs, planScoreBackfill, planWideColumnPrune, scoreRecall, sessionRequests, syncSheets } from "@/lib/sheets";
+import { getNvltCorrectSelections, scoreNvltSelections } from "@/lib/nvlt-scoring";
+import { getAllNvltLevels } from "@/lib/nvlt";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
 
 async function test() {
+  assert.equal(scoreRecall("  PSEUDO  ", "pseudo"), true);
+  assert.equal(scoreRecall("pseudoo", "pseudo"), false);
+  assert.equal(scoreRecall("", "pseudo"), false);
+  assert.equal(scoreRecall("pseudo", undefined), undefined);
+  assert.deepEqual(scoreNvltSelections("nvlt-version-b", "1000", 1, [5, 1, null]), [true, false, false]);
+  assert.deepEqual(scoreNvltSelections("B", "2000", 10, [4, 5, 2]), [true, true, true]);
+  assert.deepEqual(scoreNvltSelections("unknown", "1000", 1, [5, 4, 3]), [undefined, undefined, undefined]);
+  for (const level of getAllNvltLevels()) for (const question of level.questions) {
+    const key = getNvltCorrectSelections("nvlt-version-b", level.id, question.order)!;
+    assert.equal(key.length, question.prompts.length);
+    assert.equal(new Set(key).size, key.length);
+    assert.ok(key.every(value => value >= 1 && value <= question.words.length));
+  }
   const wideHeader = ["session_id", "nvlt_3000_01_selection_01", "questionnaire_date_of_birth", "questionnaire_language_04_language", "questionnaire_language_01_country_months", "manual_column", "nvlt_4000_01_selection_01"];
   const previousLevels = process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS;
   process.env.NEXT_PUBLIC_NVLT_ACTIVE_LEVELS = "1000,2000";
@@ -61,7 +76,7 @@ async function test() {
       recall_prompt_order: [1], matching_trial_order: [1], device: { automatedTest: true, editModeDeployment: false },
       questionnaire: { firstName: "PRIVATE", lastName: "EXAMPLE", email: "hidden@example.invalid", age: 27, submittedAt: "2026-01-01", languageProfiles: [{ language: "עברית" }],
         nvlt: { version: "B", submittedAt: "2026-01-02", followUp: true, questions: [{ level: "1000", order: 1, durationMs: 800, selections: [1, 2, 3] }] } } };
-    const response = { session_id: "test", trial_index: 1, picture_id: "PICTURE_229", prompt_index: 1, text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
+    const response = { session_id: "test", trial_index: 1, picture_id: "PICTURE_229", prompt_index: 1, pseudoword: "pseudo", text: "=1+1", shown_sequence: [0, 1], response_sequence: [0, 1],
       id: 1, created_at: "2026-01-01", stage: "learning", event_type: "resize", payload: { width: 1280 } };
     const rows = !populated ? [] : table === "sessions" ? [session] : [response];
     return Response.json(rows, { headers: { "content-range": "0-0/" + rows.length } });
@@ -141,6 +156,18 @@ async function test() {
   const questionnaire = values("Frances_Questionnaire");
   assert.equal(questionnaire[1][questionnaire[0].indexOf("age")], 27);
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("duration_seconds")], 0.8);
+  const scoredNvlt = values("Frances_NVLT");
+  assert.deepEqual(scoredNvlt[1].slice(-3), [false, false, true]);
+  const legacyNvlt = scoredNvlt.map((row: unknown[]) => row.slice(0, -3));
+  const scorePlan = planScoreBackfill(legacyNvlt, { title: "Frances_NVLT", rows: scoredNvlt }, { sheetId: 10, title: "Frances_NVLT", gridProperties: { rowCount: 2, columnCount: legacyNvlt[0].length } });
+  assert.deepEqual(scorePlan.expected, scoredNvlt);
+  const wrongNvlt = legacyNvlt.map((row: unknown[]) => [...row]);
+  wrongNvlt[1][5] = 6;
+  assert.throws(() => planScoreBackfill(wrongNvlt, { title: "Frances_NVLT", rows: scoredNvlt }, { sheetId: 10, title: "Frances_NVLT", gridProperties: { rowCount: 2, columnCount: 14 } }), /responses differ/);
+  const scoredRecall = values("Frances_Recall");
+  assert.equal(scoredRecall[1].at(-1), false);
+  const legacyRecall = scoredRecall.map((row: unknown[]) => row.slice(0, -1));
+  assert.deepEqual(planScoreBackfill(legacyRecall, { title: "Frances_Recall", rows: scoredRecall }, { sheetId: 11, title: "Frances_Recall", gridProperties: { rowCount: 2, columnCount: legacyRecall[0].length } }).expected, scoredRecall);
   for (const name of ["Learning", "Memory", "Recall", "Recognition", "Matching", "Telemetry", "NVLT", "Questionnaire"]) {
     const header = values("Frances_" + name)[0];
     for (const key of ["study_slug", "version_id", "automated_test", "edit_mode_deployment", "nvlt_version"]) assert.ok(!header.includes(key));

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { composeBundleFromRows, getSupabaseClient } from "@/lib/store";
 import { bundlesToWideRows, isInactiveWideColumn } from "@/lib/wide-csv";
 import { getStudy } from "@/lib/study";
+import { scoreNvltSelections } from "@/lib/nvlt-scoring";
 import type { SessionBundle } from "@/lib/types";
 
 const questionnaire = [
@@ -37,6 +38,13 @@ const secondsHeader = (key: string) => key.replace(/_ms$/, "_seconds");
 const secondsValue = (key: string, value: unknown) => key.endsWith("_ms") && typeof value === "number" ? value / 1000 : value;
 const singleRow = (title: string) => ["Participants", "Questionnaire", "Wide"].some(name => title === prefix + name);
 const responseKey = (title: string) => title === prefix + "Telemetry" ? "id" : title === prefix + "NVLT" ? "item_key" : [prefix + "Recall", prefix + "Recognition"].includes(title) ? "prompt_index" : "trial_index";
+const nvltScoreColumns = ["selection_1_correct", "selection_2_correct", "selection_3_correct"];
+const recallScoreColumns = ["correct"];
+
+export function scoreRecall(text: unknown, pseudoword: unknown): boolean | undefined {
+  if (typeof pseudoword !== "string" || !pseudoword.trim()) return undefined;
+  return typeof text === "string" && text.trim().toLowerCase() === pseudoword.trim().toLowerCase();
+}
 
 export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBundle[] = []): Tab[] {
   const flags = new Map<unknown, unknown[]>();
@@ -56,12 +64,12 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
   const tabs = [{ title: prefix + "Participants", rows: participants }, { title: prefix + "Questionnaire", rows: questionnaires }];
   phases.forEach(([name, , fields], i) => {
     const columns = fields.split(" ");
-    const rows: unknown[][] = [["session_id", ...columns.map(secondsHeader), ...(name === "Matching" ? ["display_word"] : [])]];
+    const rows: unknown[][] = [["session_id", ...columns.map(secondsHeader), ...(name === "Matching" ? ["display_word"] : name === "Recall" ? recallScoreColumns : [])]];
     for (const response of responses[i]) {
       const base = flags.get(response.session_id);
       if (base) {
         const trial = name === "Matching" ? getStudy(String(base[3]))?.matchingTrials.find(t => t.trialIndex === response.trial_index && t.pictureId === response.picture_id) : undefined;
-        rows.push([base[0], ...columns.map(k => secondsValue(k, response[k])), ...(name === "Matching" ? [trial?.displayWord] : [])]);
+        rows.push([base[0], ...columns.map(k => secondsValue(k, response[k])), ...(name === "Matching" ? [trial?.displayWord] : name === "Recall" ? [scoreRecall(response.text, response.pseudoword)] : [])]);
       }
     }
     tabs.push({ title: prefix + name, rows });
@@ -74,13 +82,14 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     indexes.map(i => wideHeader[i]),
     ...wideRows.map(row => indexes.map(i => row[i]))
   ] });
-  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed"]];
+  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed", ...nvltScoreColumns]];
   for (const bundle of bundles) {
     const nvlt = bundle.questionnaire?.nvlt;
     if (!nvlt) continue;
     for (const q of nvlt.questions.slice(0, nvlt.nextQuestionIndex ?? nvlt.questions.length)) nvltRows.push([
       bundle.session.id, `${q.level}:${q.order}`, q.level, q.order, q.durationMs / 1000,
-      q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt, nvlt.followUp ?? false, nvlt.nextQuestionIndex === undefined
+      q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt, nvlt.followUp ?? false, nvlt.nextQuestionIndex === undefined,
+      ...scoreNvltSelections(nvlt.version, q.level, q.order, q.selections)
     ]);
   }
   tabs.push({ title: prefix + "NVLT", rows: nvltRows });
@@ -353,6 +362,69 @@ export async function pruneWideColumns() {
       throw new Error("Wide column removal readback mismatch");
     }
     return { removedColumns: plan.removed.length, previousColumns: before[0].length, remainingColumns: after[0].length, participants: after.length - 1 };
+  });
+}
+
+export function planScoreBackfill(before: unknown[][], canonical: Tab, grid: Grid) {
+  const nvlt = canonical.title === prefix + "NVLT";
+  if (!nvlt && canonical.title !== prefix + "Recall") throw new Error("Unexpected score tab");
+  const scoreColumns = nvlt ? nvltScoreColumns : recallScoreColumns;
+  const itemKey = nvlt ? "item_key" : "prompt_index";
+  const oldHeader = before[0] ?? [];
+  const sourceHeader = canonical.rows[0];
+  const identityColumns = ["session_id", itemKey, ...(nvlt ? ["selection_1", "selection_2", "selection_3"] : ["pseudoword", "text"])];
+  if (new Set(oldHeader).size !== oldHeader.length || identityColumns.some(key => !oldHeader.includes(key))) throw new Error("Unexpected scoring headers");
+  const keyFor = (row: unknown[], header: unknown[]) => JSON.stringify([row[header.indexOf("session_id")], row[header.indexOf(itemKey)]]);
+  const source = new Map(canonical.rows.slice(1).map(row => [keyFor(row, sourceHeader), row]));
+  const seen = new Set<string>();
+  const header = [...oldHeader, ...scoreColumns.filter(key => !oldHeader.includes(key))];
+  const expected = [header];
+  const requests: unknown[] = [];
+  if (header.length > grid.gridProperties.columnCount) requests.push({ appendDimension: { sheetId: grid.sheetId, dimension: "COLUMNS", length: header.length - grid.gridProperties.columnCount } });
+  const write = (rowIndex: number, columnIndex: number, value: unknown) => ({ updateCells: {
+    start: { sheetId: grid.sheetId, rowIndex, columnIndex }, fields: "userEnteredValue", rows: [{ values: [cell(value)] }]
+  } });
+  for (const key of scoreColumns) requests.push(write(0, header.indexOf(key), key));
+  for (const [i, row] of before.slice(1).entries()) {
+    const key = keyFor(row, oldHeader);
+    const saved = source.get(key);
+    if (seen.has(key) || !saved || identityColumns.some(name => (row[oldHeader.indexOf(name)] ?? "") !== (saved[sourceHeader.indexOf(name)] ?? ""))) throw new Error("Sheet responses differ from Supabase; refusing scoring backfill");
+    seen.add(key);
+    const projected = [...row];
+    for (const name of scoreColumns) {
+      const index = header.indexOf(name);
+      const value = saved[sourceHeader.indexOf(name)];
+      projected[index] = value;
+      requests.push(write(i + 1, index, value));
+    }
+    expected.push(projected);
+  }
+  if (seen.size !== source.size) throw new Error("Sheet is missing saved responses; refusing scoring backfill");
+  return { requests, expected };
+}
+
+export async function backfillResponseScores() {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const tabs = (await loadTabs()).filter(tab => [prefix + "NVLT", prefix + "Recall"].includes(tab.title));
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const plans = [];
+    for (const tab of tabs) {
+      const grid = data.sheets.find(sheet => sheet.properties.title === tab.title)?.properties;
+      if (!grid) throw new Error("Score sheet not found");
+      const read = async () => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${tab.title}?valueRenderOption=UNFORMATTED_VALUE` })).data.values ?? [];
+      plans.push({ tab, read, plan: planScoreBackfill(await read(), tab, grid) });
+    }
+    await batch(plans.flatMap(({ plan }) => plan.requests));
+    const counts: Record<string, { questions: number; scoredSelections: number }> = {};
+    for (const { tab, read, plan } of plans) {
+      const after = await read();
+      if (after.length !== plan.expected.length || after.some((row, r) =>
+        Array.from({ length: Math.max(row.length, plan.expected[r].length) }, (_, c) => (row[c] ?? "") !== (plan.expected[r][c] ?? "")).some(Boolean))) throw new Error("Score backfill readback mismatch: " + tab.title);
+      const columns = tab.title === prefix + "NVLT" ? nvltScoreColumns : recallScoreColumns;
+      counts[tab.title] = { questions: after.length - 1, scoredSelections: after.slice(1).reduce((count, row) => count + columns.filter(key => typeof row[after[0].indexOf(key)] === "boolean").length, 0) };
+    }
+    return counts;
   });
 }
 
