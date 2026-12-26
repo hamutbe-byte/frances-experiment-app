@@ -50,7 +50,7 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
   const flags = new Map<unknown, unknown[]>();
   const participantFields = ["firstName", "lastName", "consentAcceptedAt", "submittedAt"];
   const questionFields = questionnaire.filter(key => ![...participantFields, "questionnaireDurationMs", "nvlt"].includes(key));
-  const participants: unknown[][] = [["session_id", "edit_mode_deployment", "automated_test", "version_id", ...metadata, "completion_code", ...participantFields, "questionnaire_duration_seconds", "nvlt_version", "nvlt_submitted_at", "nvlt_follow_up"]];
+  const participants: unknown[][] = [["session_id", "edit_mode_deployment", "automated_test", "version_id", ...metadata, "completion_code", ...participantFields, "questionnaire_duration_seconds", "nvlt_version", "nvlt_submitted_at", "nvlt_follow_up", "nvlt_completed"]];
   const questionnaires: unknown[][] = [["session_id", ...questionFields]];
   for (const session of sessions) {
     const device = session.device as Row | null;
@@ -58,7 +58,7 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     const base = [session.id, device?.editModeDeployment, device?.automatedTest, session.study_slug, session.version_id];
     flags.set(session.id, base);
     const nvlt = answers?.nvlt as Row | undefined;
-    participants.push([base[0], base[1], base[2], base[4], ...metadata.map(k => session[k]), session.completion_code, ...participantFields.map(k => answers?.[k]), secondsValue("duration_ms", answers?.questionnaireDurationMs), nvlt?.version, nvlt?.submittedAt, nvlt?.followUp]);
+    participants.push([base[0], base[1], base[2], base[4], ...metadata.map(k => session[k]), session.completion_code, ...participantFields.map(k => answers?.[k]), secondsValue("duration_ms", answers?.questionnaireDurationMs), nvlt?.version, nvlt?.submittedAt, nvlt ? nvlt.followUp ?? false : undefined, nvlt ? nvlt.nextQuestionIndex === undefined : undefined]);
     questionnaires.push([session.id, ...questionFields.map(k => answers?.[k])]);
   }
   const tabs = [{ title: prefix + "Participants", rows: participants }, { title: prefix + "Questionnaire", rows: questionnaires }];
@@ -82,13 +82,13 @@ export function makeTabs(sessions: Row[], responses: Row[][], bundles: SessionBu
     indexes.map(i => wideHeader[i]),
     ...wideRows.map(row => indexes.map(i => row[i]))
   ] });
-  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", "follow_up", "nvlt_completed", ...nvltScoreColumns]];
+  const nvltRows: unknown[][] = [["session_id", "item_key", "level", "question_order", "duration_seconds", "selection_1", "selection_2", "selection_3", "submitted_at", ...nvltScoreColumns]];
   for (const bundle of bundles) {
     const nvlt = bundle.questionnaire?.nvlt;
     if (!nvlt) continue;
     for (const q of nvlt.questions.slice(0, nvlt.nextQuestionIndex ?? nvlt.questions.length)) nvltRows.push([
       bundle.session.id, `${q.level}:${q.order}`, q.level, q.order, q.durationMs / 1000,
-      q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt, nvlt.followUp ?? false, nvlt.nextQuestionIndex === undefined,
+      q.selections[0], q.selections[1], q.selections[2], nvlt.submittedAt,
       ...scoreNvltSelections(nvlt.version, q.level, q.order, q.selections)
     ]);
   }
@@ -425,6 +425,65 @@ export async function backfillResponseScores() {
       counts[tab.title] = { questions: after.length - 1, scoredSelections: after.slice(1).reduce((count, row) => count + columns.filter(key => typeof row[after[0].indexOf(key)] === "boolean").length, 0) };
     }
     return counts;
+  });
+}
+
+export function planNvltMetadataMove(participants: unknown[][], nvlt: unknown[][], canonical: Tab, participantGrid: Grid, nvltGrid: Grid) {
+  const participantHeader = participants[0] ?? [];
+  const nvltHeader = nvlt[0] ?? [];
+  for (const header of [participantHeader, nvltHeader]) {
+    if (header[0] !== "session_id" || new Set(header).size !== header.length) throw new Error("Unexpected NVLT metadata headers");
+  }
+  const fields = ["nvlt_follow_up", "nvlt_completed"];
+  const header = [...participantHeader, ...fields.filter(key => !participantHeader.includes(key))];
+  const byId = new Map(canonical.rows.slice(1).map(row => [row[0], row]));
+  const expectedParticipants = [header];
+  const requests: unknown[] = [];
+  const seen = new Set<unknown>();
+  if (header.length > participantGrid.gridProperties.columnCount) requests.push({ appendDimension: { sheetId: participantGrid.sheetId, dimension: "COLUMNS", length: header.length - participantGrid.gridProperties.columnCount } });
+  const write = (rowIndex: number, columnIndex: number, value: unknown) => requests.push({ updateCells: {
+    start: { sheetId: participantGrid.sheetId, rowIndex, columnIndex }, fields: "userEnteredValue", rows: [{ values: [cell(value)] }]
+  } });
+  for (const key of fields) write(0, header.indexOf(key), key);
+  for (const [i, row] of participants.slice(1).entries()) {
+    const saved = byId.get(row[0]);
+    if (!saved || seen.has(row[0])) throw new Error("Participant metadata does not match Supabase");
+    seen.add(row[0]);
+    const projected = [...row];
+    for (const key of fields) {
+      const value = saved[canonical.rows[0].indexOf(key)];
+      const col = header.indexOf(key);
+      projected[col] = value;
+      write(i + 1, col, value);
+    }
+    expectedParticipants.push(projected);
+  }
+  const oldFields = ["follow_up", "nvlt_completed"];
+  for (const row of nvlt.slice(1)) {
+    const saved = byId.get(row[0]);
+    if (!saved || !seen.has(row[0]) || oldFields.some((key, i) => nvltHeader.includes(key) && row[nvltHeader.indexOf(key)] !== saved[canonical.rows[0].indexOf(fields[i])])) throw new Error("NVLT metadata differs from Supabase; refusing column removal");
+  }
+  const removed = oldFields.flatMap(key => nvltHeader.includes(key) ? [nvltHeader.indexOf(key)] : []).sort((a, b) => b - a);
+  for (const index of removed) requests.push({ deleteDimension: { range: { sheetId: nvltGrid.sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 } } });
+  return { requests, expectedParticipants, expectedNvlt: nvlt.map(row => row.filter((_, i) => !removed.includes(i))), removed: removed.length };
+}
+
+export async function moveNvltMetadata() {
+  const { auth, url, batch } = sheetsConnection();
+  return withExportLock(auth, url, async () => {
+    const canonical = (await loadTabs()).find(tab => tab.title === prefix + "Participants")!;
+    const { data } = await auth.request<{ sheets: { properties: Grid }[] }>({ url: url + "?fields=sheets(properties(sheetId,title,gridProperties))" });
+    const p = data.sheets.find(s => s.properties.title === prefix + "Participants")?.properties;
+    const n = data.sheets.find(s => s.properties.title === prefix + "NVLT")?.properties;
+    if (!p || !n) throw new Error("NVLT metadata sheets not found");
+    const read = async (title: string) => (await auth.request<{ values?: unknown[][] }>({ url: `${url}/values/${title}?valueRenderOption=UNFORMATTED_VALUE` })).data.values ?? [];
+    const plan = planNvltMetadataMove(await read(p.title), await read(n.title), canonical, p, n);
+    await batch(plan.requests);
+    for (const [title, expected] of [[p.title, plan.expectedParticipants], [n.title, plan.expectedNvlt]] as const) {
+      const actual = await read(title);
+      if (actual.length !== expected.length || actual.some((row, r) => Array.from({ length: Math.max(row.length, expected[r].length) }, (_, c) => (row[c] ?? "") !== (expected[r][c] ?? "")).some(Boolean))) throw new Error("Metadata move readback mismatch: " + title);
+    }
+    return { participants: plan.expectedParticipants.length - 1, nvltQuestions: plan.expectedNvlt.length - 1, removedColumns: plan.removed };
   });
 }
 

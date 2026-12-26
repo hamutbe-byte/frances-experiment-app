@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { JWT } from "google-auth-library";
 import { GET } from "@/app/api/cron/sheets/route";
-import { alignSessionTab, backfillRequests, makeTabs, planScoreBackfill, planWideColumnPrune, scoreRecall, sessionRequests, syncSheets } from "@/lib/sheets";
+import { alignSessionTab, backfillRequests, makeTabs, planNvltMetadataMove, planScoreBackfill, planWideColumnPrune, scoreRecall, sessionRequests, syncSheets } from "@/lib/sheets";
 import { getNvltCorrectSelections, scoreNvltSelections } from "@/lib/nvlt-scoring";
 import { getAllNvltLevels } from "@/lib/nvlt";
 import { flushAnswers, queueAnswer } from "@/lib/answer-writes";
@@ -148,7 +148,10 @@ async function test() {
   assert.equal(wide.length, 2);
   assert.equal(wide[1][wide[0].indexOf("questionnaire_first_name")], "PRIVATE");
   assert.equal(wide[1][wide[0].indexOf("telemetry_event_01_payload_width")], 1280);
-  assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("follow_up")], true);
+  assert.equal(participant[1][participant[0].indexOf("nvlt_follow_up")], true);
+  assert.equal(participant[1][participant[0].indexOf("nvlt_completed")], true);
+  assert.ok(!values("Frances_NVLT")[0].includes("follow_up"));
+  assert.ok(!values("Frances_NVLT")[0].includes("nvlt_completed"));
   assert.ok(values("Frances_Matching")[1][values("Frances_Matching")[0].indexOf("display_word")]);
   const recall = cells.get("Frances_Recall")[1].values;
   assert.equal(participant[1][participant[0].indexOf("automated_test")], true);
@@ -157,6 +160,12 @@ async function test() {
   assert.equal(questionnaire[1][questionnaire[0].indexOf("age")], 27);
   assert.equal(values("Frances_NVLT")[1][values("Frances_NVLT")[0].indexOf("duration_seconds")], 0.8);
   const scoredNvlt = values("Frances_NVLT");
+  const oldParticipants = participant.map((row: unknown[]) => row.slice(0, -1));
+  const oldNvlt = scoredNvlt.map((row: unknown[], i: number) => [...row, ...(i ? [true, true] : ["follow_up", "nvlt_completed"])]);
+  const move = planNvltMetadataMove(oldParticipants, oldNvlt, { title: "Frances_Participants", rows: participant }, { sheetId: 1, title: "Frances_Participants", gridProperties: { rowCount: 2, columnCount: oldParticipants[0].length } }, { sheetId: 2, title: "Frances_NVLT", gridProperties: { rowCount: 2, columnCount: oldNvlt[0].length } });
+  assert.deepEqual(move.expectedParticipants, participant);
+  assert.deepEqual(move.expectedNvlt, scoredNvlt);
+  assert.equal(move.removed, 2);
   assert.deepEqual(scoredNvlt[1].slice(-3), [false, false, true]);
   const legacyNvlt = scoredNvlt.map((row: unknown[]) => row.slice(0, -3));
   const scorePlan = planScoreBackfill(legacyNvlt, { title: "Frances_NVLT", rows: scoredNvlt }, { sheetId: 10, title: "Frances_NVLT", gridProperties: { rowCount: 2, columnCount: legacyNvlt[0].length } });
